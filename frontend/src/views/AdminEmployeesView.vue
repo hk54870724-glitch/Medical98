@@ -7,7 +7,7 @@
         <a-button type="primary" @click="openCreate">新增员工</a-button>
         <a-upload :auto-upload="false" :show-file-list="false" @before-upload="onFile"><a-button>CSV导入覆盖</a-button></a-upload>
       </div>
-      <a-table :data="items">
+      <a-table :data="items" :pagination="pagination" @page-change="onPageChange" @page-size-change="onPageSizeChange">
         <template #columns>
           <a-table-column title="工号" data-index="employee_no"/>
           <a-table-column title="姓名" data-index="name"/>
@@ -36,10 +36,16 @@
   </MainLayout>
 </template>
 <script setup>
-import {ref,onMounted,reactive} from 'vue';import {Message} from '@arco-design/web-vue';import MainLayout from '../layouts/MainLayout.vue';import {employees,createEmployee,updateEmployee,deleteEmployee,enableEmployee,importEmployees,children,createChild,updateChild,deleteChild,enableChild} from '../api/admin';
-const items=ref([]),keyword=ref(''),visible=ref(false),childVisible=ref(false),childFormVisible=ref(false),disableVisible=ref(false),childEmployee=ref(null),childrenItems=ref([]);
+import {computed,ref,onMounted,reactive} from 'vue';import {Message} from '@arco-design/web-vue';import MainLayout from '../layouts/MainLayout.vue';import {employees,createEmployee,updateEmployee,deleteEmployee,enableEmployee,importEmployees,children,createChild,updateChild,deleteChild,enableChild} from '../api/admin';
+const items=ref([]),keyword=ref(''),page=ref(1),pageSize=ref(20),total=ref(0),visible=ref(false),childVisible=ref(false),childFormVisible=ref(false),disableVisible=ref(false),childEmployee=ref(null),childrenItems=ref([]);
+// 服务端分页：表格分页控件绑定后端 total/current/pageSize，翻页需重新请求对应页数据
+const pagination=computed(()=>({current:page.value,pageSize:pageSize.value,total:total.value,showTotal:true,showPageSize:true,pageSizeOptions:[10,20,50,100]}));
 const form=reactive({id:null,employeeNo:'',name:'',gender:'M',department:'',employeeCategory:'DIRECT',hireDate:'',leaveDate:'',employmentStatus:'ACTIVE'});const childForm=reactive({id:null,childName:'',gender:'M',birthDate:''});const disableForm=reactive({id:null,disabledDate:''});
-const categoryLabel=v=>({MANAGEMENT:'管理',DIRECT:'直接员工',INDIRECT:'间接员工'})[v]||'直接员工';const error=e=>Message.error({content:e.message||'操作失败',duration:5000});const load=async()=>{try{const r=await employees({keyword:keyword.value,page:1,pageSize:100});items.value=r.data.items}catch(e){error(e)}};
+const categoryLabel=v=>({MANAGEMENT:'管理',DIRECT:'直接员工',INDIRECT:'间接员工'})[v]||'直接员工';const error=e=>Message.error({content:e.message||'操作失败',duration:5000});const load=async()=>{try{const r=await employees({keyword:keyword.value,page:page.value,pageSize:pageSize.value});items.value=r.data.items||[];total.value=r.data.total??items.value.length}catch(e){error(e)}};
+// 查询条件变化时回到第 1 页；翻页/改每页条数后按后端返回的真实总页数继续翻页
+const search=()=>{page.value=1;load()};
+const onPageChange=p=>{page.value=p;load()};
+const onPageSizeChange=s=>{pageSize.value=s;page.value=1;load()};
 const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
 const openCreate=()=>{Object.assign(form,{id:null,employeeNo:'',name:'',gender:'M',department:'',employeeCategory:'DIRECT',hireDate:'',leaveDate:'',employmentStatus:'ACTIVE'});visible.value=true};const openEdit=r=>{Object.assign(form,{id:r.id,employeeNo:r.employee_no,name:r.name,gender:r.gender,department:r.department||'',employeeCategory:r.employee_category||'DIRECT',hireDate:r.hire_date,leaveDate:r.leave_date||'',employmentStatus:r.employment_status});visible.value=true};
 const save=async()=>{try{if(!form.employeeNo.trim())throw new Error('工号不能为空');if(!form.name.trim())throw new Error('姓名不能为空');if(!form.hireDate)throw new Error('入职日期不能为空');const p={employeeNo:form.employeeNo.trim(),name:form.name.trim(),gender:form.gender,department:form.department,employeeCategory:form.employeeCategory,hireDate:form.hireDate,leaveDate:form.leaveDate||null,employmentStatus:form.employmentStatus};if(form.id)await updateEmployee(form.id,p);else await createEmployee(p);visible.value=false;Message.success('员工已保存');load()}catch(e){error(e)}};
