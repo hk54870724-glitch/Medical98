@@ -4,7 +4,7 @@ import * as service from '../services/reimbursement.service.js';
 
 export async function context(req,res){ return ok(res, await service.getContext(req.currentUser)); }
 export async function lookupEmployee(req,res){ return ok(res, await service.getEmployeeLookup(String(req.query.employeeNo ?? ''))); }
-export async function quota(req,res){ return ok(res, await service.getQuota(req.currentUser.employee_id, Number(req.query.yearId))); }
+export async function quota(req,res){ return ok(res, await service.getQuota(req.currentUser, req.query.employeeId, Number(req.query.yearId))); }
 export async function create(req,res){ return ok(res, await service.createApplication(req.currentUser, validateCreatePayload(req.body)), '报销申请提交成功', 201); }
 export async function myApplications(req,res){ return ok(res, await service.getMyApplications(req.currentUser, req.query)); }
 export async function detail(req,res){ return ok(res, await service.getApplication(req.currentUser, Number(req.params.id))); }

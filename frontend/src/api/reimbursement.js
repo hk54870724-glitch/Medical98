@@ -1,6 +1,7 @@
 import http from './http';
 export const getContext = () => http.get('/reimbursements/context');
-export const getQuota = (yearId) => http.get('/reimbursements/quota', { params: { yearId } });
+export const getQuota = (yearId, employeeId) => http.get('/reimbursements/quota', { params: { yearId, employeeId } });
+export const lookupEmployee = (employeeNo) => http.get('/reimbursements/employees/lookup', { params: { employeeNo } });
 export const createApplication = (data) => http.post('/reimbursements', data);
 export const getMyApplications = (params) => http.get('/reimbursements/my', { params });
 export const getApplication = (id) => http.get(`/reimbursements/${id}`);

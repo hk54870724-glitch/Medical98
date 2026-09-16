@@ -94,8 +94,14 @@ export async function registerInvoice(client, invoiceNo, detailId, applicationId
 }
 
 export async function findPendingDetail(client, detailId) {
-  const r = await client.query(`SELECT rd.*, ra.employee_id, ra.year_id, ra.application_no, e.name AS employee_name, e.gender AS employee_gender, e.department, e.hire_date, e.leave_date, e.employment_status, rt.category_id, rt.reimbursement_rate AS configured_rate, rc.code AS category_code, rc.name AS category_name FROM reimbursement_details rd JOIN reimbursement_applications ra ON ra.id = rd.application_id JOIN employees e ON e.id = ra.employee_id JOIN reimbursement_types rt ON rt.id = rd.reimbursement_type_id JOIN reimbursement_categories rc ON rc.id = rt.category_id WHERE rd.id = $1 FOR UPDATE`, [detailId]);
+  const r = await client.query(`SELECT rd.*, ra.employee_id, ra.year_id, ra.application_no, to_char(ra.apply_date,'YYYY-MM-DD') AS apply_date_text, e.name AS employee_name, e.gender AS employee_gender, e.department, e.hire_date, e.leave_date, e.employment_status, rt.category_id, rt.reimbursement_rate AS configured_rate, rc.code AS category_code, rc.name AS category_name FROM reimbursement_details rd JOIN reimbursement_applications ra ON ra.id = rd.application_id JOIN employees e ON e.id = ra.employee_id JOIN reimbursement_types rt ON rt.id = rd.reimbursement_type_id JOIN reimbursement_categories rc ON rc.id = rt.category_id WHERE rd.id = $1 FOR UPDATE`, [detailId]);
   return r.rows[0] ?? null;
+}
+
+// 申请单的提交人（用于"提交人不得审批自己提交的单据"约束，不新增字段，取自操作日志）
+export async function findApplicationCreator(client, applicationId) {
+  const r = await client.query(`SELECT user_id FROM operation_logs WHERE module='REIMBURSEMENT' AND action='CREATE' AND target_type='APPLICATION' AND target_id=$1 ORDER BY id LIMIT 1`, [String(applicationId)]);
+  return r.rows[0]?.user_id ?? null;
 }
 
 export async function findInvoiceRegistry(client, invoiceNo) {

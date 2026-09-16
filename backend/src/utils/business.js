@@ -44,6 +44,31 @@ export function childYearAllowed(employeeGender, yearNo, oddRule = 'ODD', evenRu
   return rule === 'ODD' ? isOdd : !isOdd;
 }
 
+// 审批角色（HR/FINANCE/ADMIN）可代任意启用员工提交报销申请
+export function canSubmitForOthers(roleCode) {
+  return ['HR', 'FINANCE', 'ADMIN'].includes(roleCode);
+}
+
+// 对比审批修正前后的字段，仅返回发生变化的字段，用于修正留痕
+export function diffFields(before, after) {
+  const fields = [];
+  const beforeData = {};
+  const afterData = {};
+  for (const key of Object.keys(after)) {
+    const next = after[key];
+    if (next === undefined) continue;
+    const prev = before[key];
+    const same = (typeof prev === 'number' || typeof next === 'number')
+      ? Number(prev) === Number(next)
+      : String(prev ?? '') === String(next ?? '');
+    if (same) continue;
+    fields.push(key);
+    beforeData[key] = prev ?? null;
+    afterData[key] = next;
+  }
+  return { fields, beforeData, afterData };
+}
+
 export function applicationStatus(detailStatuses) {
   if (detailStatuses.some(s => Number(s) === 0)) return 0;
   if (detailStatuses.some(s => Number(s) === 1)) return 1;

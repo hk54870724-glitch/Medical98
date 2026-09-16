@@ -27,23 +27,29 @@ export function validateCreatePayload(body) {
   if (details.some(x => !Number.isInteger(x.reimbursementTypeId) || x.reimbursementTypeId <= 0)) {
     throw new AppError('REIMBURSEMENT_TYPE_INVALID', '存在无效报销类型', 422);
   }
-  return { yearId, applyDate, details };
+  // 代提交场景（审批角色）指定报销员工，员工本人提交时忽略
+  const employeeId = body.employeeId === undefined || body.employeeId === null ? undefined : Number(body.employeeId);
+  if (employeeId !== undefined && (!Number.isInteger(employeeId) || employeeId <= 0)) {
+    throw new AppError('EMPLOYEE_INVALID', '报销员工标识无效', 422);
+  }
+  return { yearId, applyDate, details, employeeId };
 }
 
+// 审批修正仅允许：个人自付、报销类型（决定报销比例）、报销年月，其余字段一律忽略
 export function validateApprovalPayload(body) {
   if (!body || !Number.isInteger(Number(body.detailId)) || Number(body.detailId) <= 0) {
     throw new AppError('DETAIL_REQUIRED', '必须指定报销明细', 422);
   }
-  if (body.invoiceName !== undefined && !String(body.invoiceName).trim()) {
-    throw new AppError('INVOICE_DATA_INVALID', '发票姓名不能为空', 422);
-  }
-  if (body.invoiceDate !== undefined) parseYmd(body.invoiceDate, '发票日期');
-  if (body.selfPaid !== undefined) money(body.selfPaid, '个人自付');
-  return {
+  const payload = {
     detailId: Number(body.detailId),
-    invoiceName: body.invoiceName === undefined ? undefined : String(body.invoiceName).trim(),
-    invoiceDate: body.invoiceDate,
-    selfPaid: body.selfPaid === undefined ? undefined : money(body.selfPaid, '个人自付'),
     remark: body.remark === undefined ? '' : String(body.remark).slice(0, 500)
   };
+  if (body.selfPaid !== undefined) payload.selfPaid = money(body.selfPaid, '个人自付');
+  if (body.reimbursementTypeId !== undefined) {
+    const typeId = Number(body.reimbursementTypeId);
+    if (!Number.isInteger(typeId) || typeId <= 0) throw new AppError('REIMBURSEMENT_TYPE_INVALID', '报销类型ID无效', 422);
+    payload.reimbursementTypeId = typeId;
+  }
+  if (body.applyDate !== undefined) payload.applyDate = parseYmd(body.applyDate, '报销年月');
+  return payload;
 }
