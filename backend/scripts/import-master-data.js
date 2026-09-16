@@ -19,11 +19,11 @@ import path from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
 import ExcelJS from 'exceljs';
 import { pool } from '../src/db/pool.js';
-import { assertPasswordPolicy, importMasterData, parseMasterData } from '../src/services/master-data-import.service.js';
+import { assertPasswordPolicy, importMasterData, parseMasterData, previewChanges } from '../src/services/master-data-import.service.js';
 import { readWorkbook } from '../src/utils/xlsx.js';
 
 const KINDS = ['employees', 'children', 'users'];
-const KIND_LABEL = { employees: '员工', children: '子女', users: '账号' };
+const KIND_LABEL = { employees: '员工', children: '子女', users: '账号', roster: '员工+子女合并表' };
 
 function parseArgs(argv) {
   const args = { file: null, inspect: false, apply: false, password: null, sheetMap: {}, columnMap: {}, skipInvalid: false, resetPasswords: false, template: null, help: false };
@@ -76,10 +76,12 @@ const HELP = `主数据 Excel 导入工具
 
 导入规则:
   员工   按“工号”唯一键 upsert（存在则更新姓名/性别/部门/入职离职日期/状态/启用）
-  子女   按“员工工号 + 子女姓名 + 出生日期”唯一键 upsert
+  子女   按“员工工号 + 子女姓名 + 出生日期”唯一键 upsert；有“子女报销失效日”时自动置为停用并记录失效日
   账号   默认给全部导入员工按“用户名=工号”建号（EMPLOYEE 角色，首次登录强制改密）；
          若提供账号 Sheet，可覆盖其中的角色/初始密码/启用状态；
          已存在的非员工账号（ADMIN/HR/FINANCE）一律跳过不改动。
+  合并表 单 Sheet 内同时含员工与子女列（一行一名员工，最多一名子女）时自动拆分；
+         无“状态”列但“部门”为“退休”的按退休人员（RETIRED）导入。
 `;
 
 function printWorkbookStructure(sheets) {
@@ -92,14 +94,12 @@ function printWorkbookStructure(sheets) {
 function printDetection(sheets, parsed) {
   console.log('\nSheet 识别：');
   for (const info of parsed.sheetInfo) {
-    console.log(`  - 「${info.name}」 → ${KINDS.includes(info.kind) ? KIND_LABEL[info.kind] : info.kind}（行数 ${info.rowCount}）`);
+    console.log(`  - 「${info.name}」 → ${KIND_LABEL[info.kind] ?? info.kind}（行数 ${info.rowCount}）`);
   }
   console.log('\n表头与列映射：');
-  for (const kind of KINDS) {
-    const header = parsed.headerRows[kind];
-    if (!header) continue;
+  for (const [kind, header] of Object.entries(parsed.headerRows)) {
     const fields = Object.entries(header.columns).map(([field, idx]) => `${field}=第${idx + 1}列`).join('，') || '无';
-    console.log(`  - ${KIND_LABEL[kind]} Sheet「${header.sheet}」表头在第 ${header.headerRowIndex + 1} 行：${fields}`);
+    console.log(`  - ${KIND_LABEL[kind] ?? kind} Sheet「${header.sheet}」表头在第 ${header.headerRowIndex + 1} 行：${fields}`);
   }
   console.log('\n样例行（前 3 条）：');
   for (const kind of KINDS) {
@@ -134,16 +134,28 @@ function printReport(parsed, { apply, skipInvalid }) {
   return true;
 }
 
+function printPreview(preview) {
+  console.log('\n与数据库比对（只读，写入前预览）：');
+  const line = (label, g) => console.log(`  ${label}：新增 ${g.insert}，更新 ${g.update}，无变化 ${g.unchanged}${g.skipped === undefined ? '' : `，跳过（非员工账号）${g.skipped}`}`);
+  line('员工', preview.employees);
+  line('子女', preview.children);
+  line('账号', preview.users);
+  for (const [label, group] of [['员工', preview.employees], ['子女', preview.children], ['账号', preview.users]]) {
+    if (!group.sample.length) continue;
+    console.log(`  ${label}差异样例：`);
+    for (const s of group.sample) console.log(`    ${s}`);
+  }
+  for (const w of preview.warnings) console.log(`  ! ${w}`);
+}
+
 function filterValidRows(parsed) {
   const badRows = new Set(parsed.errors.map(e => `${e.sheet}#${e.row}`));
-  const keep = (list, sheetName) => list.filter(row => !badRows.has(`${sheetName}#${row.rowNumber}`));
-  const empSheet = parsed.headerRows.employees?.sheet;
-  const childSheet = parsed.headerRows.children?.sheet;
-  const userSheet = parsed.headerRows.users?.sheet;
+  const sheetsOf = (...kinds) => kinds.map(k => parsed.headerRows[k]?.sheet).filter(Boolean);
+  const keep = (list, sheetNames) => list.filter(row => !sheetNames.some(name => badRows.has(`${name}#${row.rowNumber}`)));
   return {
-    employees: keep(parsed.employees, empSheet),
-    children: keep(parsed.children, childSheet),
-    users: keep(parsed.users, userSheet)
+    employees: keep(parsed.employees, sheetsOf('employees', 'roster')),
+    children: keep(parsed.children, sheetsOf('children', 'roster')),
+    users: keep(parsed.users, sheetsOf('users'))
   };
 }
 
@@ -216,9 +228,11 @@ async function main() {
   const parsed = parseMasterData(sheets, { sheetMap: args.sheetMap, columnMap: args.columnMap });
   const ok = printReport(parsed, { apply: args.apply, skipInvalid: args.skipInvalid });
   if (!ok) { process.exitCode = 1; return; }
-  if (!args.apply) return;
 
   const rows = args.skipInvalid ? filterValidRows(parsed) : parsed;
+  printPreview(await previewChanges({ employees: rows.employees, children: rows.children, users: rows.users }));
+  if (!args.apply) return;
+
   const stats = await importMasterData({
     operatorUserId: null,
     employees: rows.employees,

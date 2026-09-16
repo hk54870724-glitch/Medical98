@@ -92,7 +92,7 @@ test('员工解析：缺列/脏数据/工号重复均能给出带行号的错误
     rows: [
       ['工号', '姓名', '性别', '入职日期', '离职日期'],
       ['1001', '张三', '男', '2020-01-01', ''],
-      ['1001', '李四', '未知', '', ''],                        // 工号重复 + 性别无法识别 + 缺入职日期
+      ['1001', '李四', '未知', '', ''],                        // 工号重复 + 性别无法识别
       ['', '王五', '女', '2020-01-01', ''],                    // 缺工号
       ['1004', '赵六', '女', '2023-05-01', '2020-01-01']       // 离职日期早于入职日期
     ]
@@ -102,9 +102,25 @@ test('员工解析：缺列/脏数据/工号重复均能给出带行号的错误
   assert.equal(parsed.employees.length, 1); // 仅第 2 行有效
   assert.ok(messages.some(m => m.includes('工号在文件中重复')));
   assert.ok(messages.some(m => m.includes('性别无法识别')));
-  assert.ok(messages.some(m => m.includes('入职日期缺失')));
   assert.ok(messages.some(m => m.includes('缺少工号')));
   assert.ok(messages.some(m => m.includes('早于入职日期')));
+});
+
+test('入职日期留空不报错（历史花名册退休人员常见），但会给出保留库中值的提示', async () => {
+  const buffer = await buildWorkbook([{
+    name: '员工',
+    rows: [
+      ['工号', '姓名', '性别', '部门', '入职日期'],
+      ['5960009', '吴兴庭', '男', '退休', ''],
+      ['5000107', '常雪荣', '男', '品质', '不是日期']
+    ]
+  }]);
+  const parsed = parseMasterData(await readWorkbook(buffer));
+  assert.equal(parsed.employees.length, 1); // 留空的行有效
+  assert.equal(parsed.employees[0].hireDate, null);
+  assert.equal(parsed.employees[0].employmentStatus, 'RETIRED');
+  assert.ok(parsed.warnings.some(w => w.includes('未提供入职日期')));
+  assert.ok(parsed.errors.some(e => e.message.includes('入职日期无法识别'))); // 填了但格式错误仍报错
 });
 
 test('子女解析：工号缺失、姓名缺失、出生日期错误会被拦截', async () => {
@@ -120,7 +136,7 @@ test('子女解析：工号缺失、姓名缺失、出生日期错误会被拦�
   }]);
   const parsed = parseMasterData(await readWorkbook(buffer));
   assert.equal(parsed.children.length, 1);
-  assert.deepEqual(parsed.children[0], { rowNumber: 2, employeeNo: '5000107', childName: '张小宝', gender: 'M', birthDate: '2018-05-01', enabled: true });
+  assert.deepEqual(parsed.children[0], { rowNumber: 2, employeeNo: '5000107', childName: '张小宝', gender: 'M', birthDate: '2018-05-01', disabledDate: null, enabled: true });
   const messages = parsed.errors.map(e => e.message);
   assert.ok(messages.some(m => m.includes('缺少子女姓名')));
   assert.ok(messages.some(m => m.includes('缺少员工工号')));
@@ -181,11 +197,93 @@ test('仅提供子女 Sheet 时也能解析（员工按库中已有工号匹配�
   const parsed = parseMasterData(await readWorkbook(buffer));
   assert.deepEqual(parsed.errors, []);
   assert.equal(parsed.children.length, 1);
-  assert.ok(parsed.warnings.some(w => w.includes('未提供员工 Sheet')));
+  assert.ok(parsed.warnings.some(w => w.includes('未提供员工数据')));
 });
 
 test('初始密码策略与账号管理保持一致', () => {
   assert.equal(assertPasswordPolicy('Verify12345'), 'Verify12345');
   assert.throws(() => assertPasswordPolicy('verify12345'), (e) => e.code === 'PASSWORD_COMPLEXITY');
   assert.throws(() => assertPasswordPolicy('Ab1'), (e) => e.code === 'PASSWORD_TOO_SHORT');
+});
+
+// ===== 真实花名册（员工与子女同行的扁平表）=====
+const ROSTER_SHEET = {
+  name: 'Master',
+  rows: [
+    ['序号', '职工姓名', '性别', '部门', '事业计划部门', '入公司日', '子女姓名', '工号', '离职日期', '子女报销失效日'],
+    ['1', '蒋文贤', '男', '总经理室', '管理', '1996-01-01', '', '5960007'],
+    ['2', '王菊', '女', '管理', '管理', '2021-04-19', '李欣乐', '5210895'],
+    ['3', '沈燕', '女', '退休', '管理', '2011-12-21', '', '5104863'],
+    ['4', '陆晓', '女', '管理', '管理', '2023-07-01', '吴盈颖', '5230931', '', '2026-07-01'],
+    ['5', '黄涵兰', '女', '退休', '管理', '2015-10-21', '黄小宝', '5000126', '', '2027-07-01']
+  ]
+};
+
+test('扁平花名册：自动识别为员工+子女合并表（不再误判为子女表）', async () => {
+  const sheets = await readWorkbook(await buildWorkbook([ROSTER_SHEET]));
+  assert.equal(detectSheetKind('Master', sheets[0].rows), 'roster');
+  const parsed = parseMasterData(sheets);
+  assert.deepEqual(parsed.errors, []);
+  assert.equal(parsed.employees.length, 5);
+  assert.equal(parsed.children.length, 3); // 仅 3 行填了子女姓名
+});
+
+test('扁平花名册：列别名（职工姓名/入公司日）与列位置正确识别', async () => {
+  const sheets = await readWorkbook(await buildWorkbook([ROSTER_SHEET]));
+  const parsed = parseMasterData(sheets);
+  const first = parsed.employees[0];
+  assert.deepEqual(first, {
+    rowNumber: 2, employeeNo: '5960007', name: '蒋文贤', gender: 'M', department: '总经理室',
+    hireDate: '1996-01-01', leaveDate: null, employmentStatus: 'ACTIVE', enabled: true
+  });
+  const child = parsed.children[0];
+  assert.deepEqual(child, { rowNumber: 3, employeeNo: '5210895', childName: '李欣乐', gender: null, birthDate: null, disabledDate: null, enabled: true });
+});
+
+test('扁平花名册：无状态列且部门为退休时判定为退休人员并提示', async () => {
+  const sheets = await readWorkbook(await buildWorkbook([ROSTER_SHEET]));
+  const parsed = parseMasterData(sheets);
+  const retired = parsed.employees.filter(e => e.employmentStatus === 'RETIRED').map(e => e.employeeNo);
+  assert.deepEqual(retired, ['5104863', '5000126']);
+  assert.ok(parsed.warnings.some(w => w.includes('部门为“退休”')));
+});
+
+test('扁平花名册：子女报销失效日 → 停用并记录失效日', async () => {
+  const sheets = await readWorkbook(await buildWorkbook([ROSTER_SHEET]));
+  const parsed = parseMasterData(sheets);
+  const disabled = parsed.children.find(c => c.childName === '吴盈颖');
+  assert.deepEqual(disabled, { rowNumber: 5, employeeNo: '5230931', childName: '吴盈颖', gender: null, birthDate: null, disabledDate: '2026-07-01', enabled: false });
+  const disabledRetireeChild = parsed.children.find(c => c.childName === '黄小宝');
+  assert.equal(disabledRetireeChild.disabledDate, '2027-07-01');
+  assert.equal(disabledRetireeChild.enabled, false);
+});
+
+test('扁平花名册：同一工号多行且员工信息冲突时给出错误', async () => {
+  const buffer = await buildWorkbook([{
+    name: 'Master',
+    rows: [
+      ['职工姓名', '性别', '部门', '入公司日', '子女姓名', '工号'],
+      ['王菊', '女', '管理', '2021-04-19', '李欣乐', '5210895'],
+      ['王菊', '女', '制造', '2021-04-19', '李欣二', '5210895'] // 部门与第 2 行不一致
+    ]
+  }]);
+  const parsed = parseMasterData(await readWorkbook(buffer));
+  assert.ok(parsed.errors.some(e => e.message.includes('多行员工信息不一致')));
+  assert.equal(parsed.employees.length, 1); // 员工只保留一条
+  assert.equal(parsed.children.length, 2); // 两名子女仍各自解析
+});
+
+test('扁平花名册：信息一致的多行（多子女）不报错', async () => {
+  const buffer = await buildWorkbook([{
+    name: 'Master',
+    rows: [
+      ['职工姓名', '性别', '部门', '入公司日', '子女姓名', '工号'],
+      ['王菊', '女', '管理', '2021-04-19', '李欣乐', '5210895'],
+      ['王菊', '女', '管理', '2021-04-19', '李欣二', '5210895']
+    ]
+  }]);
+  const parsed = parseMasterData(await readWorkbook(buffer));
+  assert.deepEqual(parsed.errors, []);
+  assert.equal(parsed.employees.length, 1);
+  assert.equal(parsed.children.length, 2);
 });
