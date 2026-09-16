@@ -13,7 +13,9 @@
     "migrate": "node scripts/migrate.js",
     "seed": "node scripts/seed.js",
     "init": "npm run migrate && npm run seed",
-    "lint": "node --check src/server.js && node --check scripts/migrate.js && node --check scripts/seed.js",
+    "lint": "node --check src/server.js && node --check scripts/migrate.js && node --check scripts/seed.js && node --check scripts/import-master-data.js",
+    "import:master": "node scripts/import-master-data.js",
+    "template:master": "node scripts/import-master-data.js --template",
     "test": "node --test"
   },
   "dependencies": {
@@ -21,6 +23,7 @@
     "bcryptjs": "^3.0.2",
     "connect-pg-simple": "^10.0.0",
     "dotenv": "^17.2.1",
+    "exceljs": "^4.4.0",
     "express": "^5.1.0",
     "express-session": "^1.19.0",
     "fflate": "^0.8.2",
