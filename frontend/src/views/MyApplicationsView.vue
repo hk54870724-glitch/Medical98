@@ -19,6 +19,9 @@
           </a-table-column>
         </template>
       </a-table>
+      <div style="margin-top:12px;display:flex;justify-content:flex-end">
+        <a-pagination :current="page" :page-size="pageSize" :total="total" show-total show-page-size :page-size-options="[10,20,50,100]" @change="onPageChange" @page-size-change="onPageSizeChange"/>
+      </div>
       <div v-if="yearTotals.length" style="margin-top:12px;padding:12px 16px;background:#f7f8fa;border-radius:4px;font-size:13px">
         <div style="font-weight:600;margin-bottom:6px">按年度小计</div>
         <div v-for="t in yearTotals" :key="t.yearNo" style="margin-bottom:4px">{{ t.yearNo }}年度：共 {{ t.count }} 单，小计 ￥{{ t.amount.toFixed(2) }}</div>
@@ -33,6 +36,9 @@ import { getMyApplications } from '../api/reimbursement';
 
 const rows = ref([]);
 const yearTotals = ref([]);
+const page = ref(1);
+const pageSize = ref(20);
+const total = ref(0);
 
 const statusText = (s) => ['待审批', '已通过', '已驳回'][s] ?? '-';
 
@@ -55,10 +61,12 @@ const spanMethod = ({ rowIndex, columnIndex }) => {
   return { rowspan: 1, colspan: 1 };
 };
 
-onMounted(async () => {
-  const r = await getMyApplications({ page: 1, pageSize: 50 });
+// 服务端分页：按申请单分页，翻页需重新请求对应页数据（yearTotals 由后端按全量返回，不受分页影响）
+const load = async () => {
+  const r = await getMyApplications({ page: page.value, pageSize: pageSize.value });
   const items = r.data.items || [];
   yearTotals.value = r.data.yearTotals || [];
+  total.value = r.data.total ?? items.length;
   const arr = [];
   for (const it of items) {
     const details = it.details && it.details.length ? it.details : [{}];
@@ -79,5 +87,9 @@ onMounted(async () => {
     });
   }
   rows.value = arr;
-});
+};
+const onPageChange = (p) => { page.value = p; load(); };
+const onPageSizeChange = (s) => { pageSize.value = s; page.value = 1; load(); };
+
+onMounted(load);
 </script>

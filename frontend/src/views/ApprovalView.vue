@@ -7,7 +7,7 @@
         <a-button type="primary" :disabled="!selectedKeys.length" @click="batchPass">批量通过</a-button>
         <a-button status="danger" :disabled="!selectedKeys.length" @click="onBatchReject">批量驳回</a-button>
       </div>
-      <a-table :data="items" row-key="detailId" v-model:selectedKeys="selectedKeys" :row-selection="{ type: 'checkbox' }">
+      <a-table :data="items" row-key="detailId" v-model:selectedKeys="selectedKeys" :row-selection="{ type: 'checkbox' }" :pagination="pagination" @page-change="onPageChange" @page-size-change="onPageSizeChange">
         <template #columns>
           <a-table-column title="申请单" data-index="applicationNo" />
           <a-table-column title="员工" data-index="employeeName" />
@@ -78,6 +78,9 @@ import { getPendingApprovals, approveDetail, rejectDetail, batchApprove, batchRe
 
 const items = ref([]);
 const selectedKeys = ref([]);
+const page = ref(1);
+const pageSize = ref(20);
+const total = ref(0);
 const categories = ref([]);
 const approveVisible = ref(false);
 const editing = ref(null);
@@ -91,6 +94,8 @@ const availableTypes = computed(() => {
 });
 const previewRate = computed(() => availableTypes.value.find(t => t.id === form.reimbursementTypeId)?.reimbursementRate || 0);
 const previewAmount = computed(() => Math.round(Number(form.selfPaid || 0) * Number(previewRate.value) * 100) / 100);
+// 服务端分页：分页控件绑定后端 total/current/pageSize，翻页需重新请求对应页数据
+const pagination = computed(() => ({ current: page.value, pageSize: pageSize.value, total: total.value, showTotal: true, showPageSize: true, pageSizeOptions: [10, 20, 50, 100] }));
 
 const error = e => Message.error({ content: e.message || '操作失败', duration: 5000 });
 // 后端 date 列为本地零点时间，按本地时区格式化为 YYYY-MM-DD，避免直接展示 ISO 串
@@ -100,7 +105,16 @@ const formatDate = (value) => {
   if (Number.isNaN(d.getTime())) return String(value);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-const load = async () => { const r = await getPendingApprovals({ page: 1, pageSize: 100 }); items.value = r.data.items; selectedKeys.value = []; };
+const load = async () => {
+  const r = await getPendingApprovals({ page: page.value, pageSize: pageSize.value });
+  items.value = r.data.items || [];
+  total.value = r.data.total ?? 0;
+  selectedKeys.value = [];
+  // 审批/驳回后当前页可能已无数据，回退到上一页
+  if (!items.value.length && page.value > 1) { page.value -= 1; await load(); }
+};
+const onPageChange = (p) => { page.value = p; load(); };
+const onPageSizeChange = (s) => { pageSize.value = s; page.value = 1; load(); };
 const toggleAll = () => { selectedKeys.value = allSelected.value ? [] : items.value.map(i => i.detailId); };
 const reportBatch = (results = []) => {
   const failed = results.filter(x => !x.success);
