@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { decodeCsvBuffer } from '../src/services/admin.service.js';
+import { decodeCsvBuffer, normalizeEmployeeCategory } from '../src/services/admin.service.js';
 import { parseCsv } from '../src/utils/csv.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -35,4 +35,17 @@ test('UTF-8 BOM 应被去除', () => {
 test('纯 ASCII CSV 正常解码', () => {
   const text = decodeCsvBuffer(Buffer.from('a,b\n1,2'));
   assert.equal(text, 'a,b\n1,2');
+});
+
+test('员工属性解析：中文/英文/空值默认与非法值拒绝', () => {
+  assert.equal(normalizeEmployeeCategory('管理'), 'MANAGEMENT');
+  assert.equal(normalizeEmployeeCategory('直接员工'), 'DIRECT');
+  assert.equal(normalizeEmployeeCategory('间接员工'), 'INDIRECT');
+  assert.equal(normalizeEmployeeCategory('management'), 'MANAGEMENT');
+  assert.equal(normalizeEmployeeCategory(''), 'DIRECT');
+  assert.equal(normalizeEmployeeCategory(undefined), 'DIRECT');
+  assert.throws(
+    () => normalizeEmployeeCategory('外包'),
+    (e) => e.code === 'INVALID_EMPLOYEE_CATEGORY' && e.status === 422
+  );
 });

@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS employees (
   name varchar(100) NOT NULL,
   gender char(1) NOT NULL CHECK (gender IN ('M','F')),
   department varchar(100),
+  employee_category varchar(20) NOT NULL DEFAULT 'DIRECT'
+    CHECK (employee_category IN ('MANAGEMENT','DIRECT','INDIRECT')),
   hire_date date NOT NULL,
   leave_date date,
   employment_status varchar(20) NOT NULL DEFAULT 'ACTIVE' CHECK (employment_status IN ('ACTIVE','RESIGNED','RETIRED')),
