@@ -49,6 +49,7 @@ import { Message } from '@arco-design/web-vue';
 import MainLayout from '../layouts/MainLayout.vue';
 import { getContext, getQuota, createApplication, getCategories } from '../api/reimbursement';
 import http from '../api/http';
+import { createUuid } from '../utils/uuid';
 const context = reactive({availableYears:[],employee:null,children:[]});
 const quota = reactive({annualLimit:0,approvedAmount:0,pendingAmount:0,availableAmount:0});
 const localDefaultDate=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-20`;};
@@ -59,7 +60,7 @@ const requestedAmount = computed(()=>form.details.reduce((s,r)=>s + Number(r.sel
 const findRate=(id)=>allTypes.value.find(t=>t.id===id)?.reimbursementRate||0;
 const addRow = () => {
   form.details.unshift({
-    key: crypto.randomUUID(),
+    key: createUuid(),
     invoiceName: '',
     invoiceNo: '',
     invoiceDate: '',
