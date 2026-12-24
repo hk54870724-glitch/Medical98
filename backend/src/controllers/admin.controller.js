@@ -1,4 +1,4 @@
-import * as svc from '../services/admin.service.js';import {ok} from '../utils/http.js';
+import * as svc from '../services/admin.service.js';import {exportMasterData as exportMasterDataXlsx} from '../services/master-data-export.service.js';import {ok} from '../utils/http.js';
 export const years=async(req,res)=>ok(res,await svc.listYears());
 export const initializeYear=async(req,res)=>ok(res,await svc.initializeYear(req.currentUser,{sourceYearId:Number(req.body.sourceYearId),targetYear:Number(req.body.targetYear)}),'账套创建成功',201);
 export const deleteYear=async(req,res)=>ok(res,await svc.deleteYear(req.currentUser,Number(req.params.id)),'账套删除成功');
@@ -31,3 +31,13 @@ export const enableUser=async(req,res)=>ok(res,await svc.setUserEnabled(req.curr
 export const disableUser=async(req,res)=>ok(res,await svc.setUserEnabled(req.currentUser,Number(req.params.id),false));
 export const parameters=async(req,res)=>ok(res,await svc.getParameters());
 export const updateParameters=async(req,res)=>ok(res,await svc.updateParameters(req.currentUser,req.body));
+// 主数据导出（Excel）：按导入工具同一格式输出 员工/子女/员工账号 三个 Sheet，可直接再导入
+export const exportMasterData=async(req,res)=>{
+  const only=String(req.query.only||'').split(',').map(s=>s.trim()).filter(Boolean);
+  const enabledOnly=['true','1'].includes(String(req.query.enabledOnly||'').toLowerCase());
+  const {buffer,filename}=await exportMasterDataXlsx({include:only.length?only:undefined,enabledOnly});
+  res.setHeader('Content-Type','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition',`attachment; filename="${filename}"`);
+  res.setHeader('Cache-Control','no-store');
+  res.send(buffer);
+};

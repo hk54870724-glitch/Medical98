@@ -13,8 +13,9 @@
     "migrate": "node scripts/migrate.js",
     "seed": "node scripts/seed.js",
     "init": "npm run migrate && npm run seed",
-    "lint": "node --check src/server.js && node --check scripts/migrate.js && node --check scripts/seed.js && node --check scripts/import-master-data.js",
+    "lint": "node --check src/server.js && node --check scripts/migrate.js && node --check scripts/seed.js && node --check scripts/import-master-data.js && node --check scripts/export-master-data.js",
     "import:master": "node scripts/import-master-data.js",
+    "export:master": "node scripts/export-master-data.js",
     "template:master": "node scripts/import-master-data.js --template",
     "test": "node --test"
   },

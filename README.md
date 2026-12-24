@@ -30,6 +30,32 @@
 
 修改 `.env` 后重启后端生效；账号管理、修改密码、批量导入/主数据导入以及前端表单提示均读取同一策略（`GET /api/v1/auth/password-policy`）。
 
+## 主数据导出（Excel，与导入同格式）
+
+三种入口，导出内容一致：
+
+- 管理端「员工管理」页工具栏 **导出主数据(Excel)**（仅管理员可见）；
+- 管理员接口 `GET /api/v1/admin/master-data/export`，可选 `?only=employees,children,users`、`?enabledOnly=true`；
+- 命令行（在 `backend` 目录）：
+  - `npm run export:master`（默认输出 `master-data-YYYYMMDD-HHmmss.xlsx` 到当前目录）
+  - `npm run export:master -- D:\master-data.xlsx --only=employees,children`
+  - `npm run export:master -- --enabled-only`（仅启用员工、其子女及绑定到这些员工的账号）
+
+导出的 Sheet 与列和 `npm run import:master` 完全一致：
+
+| Sheet | 列 |
+|---|---|
+| 员工 | 工号、姓名、性别(男/女)、部门、入职日期、离职日期、状态(在职/离职/退休)、启用(是/否) |
+| 子女 | 工号、子女姓名、性别、出生日期、子女报销失效日、启用(是/否) |
+| 员工账号 | 用户名、角色、初始密码(留空)、启用(是/否) |
+
+所有单元格按文本保存，日期为 `YYYY-MM-DD` 文本，工号前导 0 不会丢失；导出时会先用导入解析器自检，文件可直接再导入（建议先 dry-run：`npm run import:master -- 文件.xlsx`）。
+
+注意：
+- 账号 Sheet 不导出密码哈希（初始密码列留空）；再次导入时已有账号不改密码（除非 `--reset-passwords`），新建账号使用 `--password` 传入的初始密码。
+- 员工属性（管理/直接/间接）、密码哈希、账号与员工的绑定关系不在导入 Excel 格式内，导出不包含，再导入也不会改动员工属性。
+- 导入器会为员工 Sheet 中每个员工按“用户名=工号”自动建号，因此“尚无账号的员工”导出后再导入会补建账号。
+
 ## 当前交付边界
 已实现前后端工程、数据库Migration、业务事务、管理后台API、基础前端和测试资料。
 真实生产OCR服务以及部分OFD专用解析器属于可插拔外部能力：代码提供统一网关边界、文本正则兜底和文件保存/代理基础能力，但必须在现场配置真实OCR/OFD解析方案后进行最终验收。

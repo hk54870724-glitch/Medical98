@@ -6,6 +6,7 @@
         <a-button @click="load">查询</a-button>
         <a-button type="primary" @click="openCreate">新增员工</a-button>
         <a-upload :auto-upload="false" :show-file-list="false" @before-upload="onFile"><a-button>CSV导入覆盖</a-button></a-upload>
+        <a-button :loading="exporting" @click="exportMaster">导出主数据(Excel)</a-button>
       </div>
       <a-table :data="items" :pagination="pagination" @page-change="onPageChange" @page-size-change="onPageSizeChange">
         <template #columns>
@@ -41,9 +42,9 @@
   </MainLayout>
 </template>
 <script setup>
-import {computed,ref,onMounted,reactive} from 'vue';import {Message} from '@arco-design/web-vue';import MainLayout from '../layouts/MainLayout.vue';import {employees,createEmployee,updateEmployee,deleteEmployee,enableEmployee,importEmployees,children,createChild,updateChild,deleteChild,enableChild} from '../api/admin';
+import {computed,ref,onMounted,reactive} from 'vue';import {Message} from '@arco-design/web-vue';import MainLayout from '../layouts/MainLayout.vue';import {employees,createEmployee,updateEmployee,deleteEmployee,enableEmployee,importEmployees,exportMasterData,children,createChild,updateChild,deleteChild,enableChild} from '../api/admin';
 import {formatDate} from '../utils/date';
-const items=ref([]),keyword=ref(''),page=ref(1),pageSize=ref(20),total=ref(0),visible=ref(false),childVisible=ref(false),childFormVisible=ref(false),disableVisible=ref(false),childEmployee=ref(null),childrenItems=ref([]);
+const items=ref([]),keyword=ref(''),page=ref(1),pageSize=ref(20),total=ref(0),visible=ref(false),childVisible=ref(false),childFormVisible=ref(false),disableVisible=ref(false),childEmployee=ref(null),childrenItems=ref([]),exporting=ref(false);
 // 服务端分页：表格分页控件绑定后端 total/current/pageSize，翻页需重新请求对应页数据
 const pagination=computed(()=>({current:page.value,pageSize:pageSize.value,total:total.value,showTotal:true,showPageSize:true,pageSizeOptions:[10,20,50,100]}));
 const form=reactive({id:null,employeeNo:'',name:'',gender:'M',department:'',employeeCategory:'DIRECT',hireDate:'',leaveDate:'',employmentStatus:'ACTIVE'});const childForm=reactive({id:null,childName:'',gender:'M',birthDate:''});const disableForm=reactive({id:null,disabledDate:''});
@@ -62,5 +63,7 @@ const saveChild=async()=>{try{if(!childForm.childName.trim())throw new Error('�
 const openDisableChild=r=>{disableForm.id=r.id;disableForm.disabledDate=today();disableVisible.value=true;};
 const confirmDisable=async()=>{try{if(!disableForm.disabledDate)throw new Error('请选择停用起始日期');await deleteChild(disableForm.id,{disabledDate:disableForm.disabledDate});disableVisible.value=false;const x=await children(childEmployee.value.id);childrenItems.value=x.data;Message.success('子女已停用')}catch(e){error(e)}};
 const activateChild=async r=>{try{await enableChild(r.id);const x=await children(childEmployee.value.id);childrenItems.value=x.data;Message.success('子女已启用')}catch(e){error(e)}};
-const onFile=async file=>{try{const f=new FormData();f.append('file',file);await importEmployees(f);Message.success('导入成功');load()}catch(e){error(e)}return false};onMounted(load);
+const onFile=async file=>{try{const f=new FormData();f.append('file',file);await importEmployees(f);Message.success('导入成功');load()}catch(e){error(e)}return false};
+// 导出与主数据导入同一格式（员工/子女/员工账号三个 Sheet），文件可直接再导入
+const exportMaster=async()=>{try{exporting.value=true;const blob=await exportMasterData();const d=new Date(),p=n=>String(n).padStart(2,'0');const name=`master-data-${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.xlsx`;const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);Message.success('主数据已导出')}catch(e){error(e)}finally{exporting.value=false}};onMounted(load);
 </script>

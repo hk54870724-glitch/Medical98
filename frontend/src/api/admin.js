@@ -18,6 +18,8 @@ export const updateEmployee = (id, data) => http.put(`/admin/employees/${id}`, d
 export const deleteEmployee = (id) => http.delete(`/admin/employees/${id}`);
 export const enableEmployee = (id) => http.post(`/admin/employees/${id}/enable`);
 export const importEmployees = (form) => http.post('/admin/employees/import', form, { headers: { 'Content-Type': 'multipart/form-data' } });
+// 主数据导出（Excel）：返回 Blob；与导入工具同一格式（员工/子女/员工账号）
+export const exportMasterData = (params) => http.get('/admin/master-data/export', { params, responseType: 'blob' });
 export const children = (employeeId) => http.get(`/admin/employees/${employeeId}/children`);
 export const createChild = (employeeId, data) => http.post(`/admin/employees/${employeeId}/children`, data);
 export const updateChild = (id, data) => http.put(`/admin/children/${id}`, data);
