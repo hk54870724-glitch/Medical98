@@ -9,6 +9,7 @@ const routes = [
   { path: '/my-applications', component: () => import('../views/MyApplicationsView.vue'), meta: { roles: ['EMPLOYEE', 'HR', 'FINANCE', 'ADMIN'] } },
   { path: '/approvals', component: () => import('../views/ApprovalView.vue'), meta: { roles: ['HR', 'FINANCE', 'ADMIN'] } },
   { path: '/admin/years', component: () => import('../views/AdminYearsView.vue'), meta: { roles: ['ADMIN'] } },
+  { path: '/admin/approval-history', component: () => import('../views/ApprovalHistoryView.vue'), meta: { roles: ['ADMIN'] } },
   { path: '/admin/rules', component: () => import('../views/AdminRulesView.vue'), meta: { roles: ['ADMIN'] } },
   { path: '/admin/employees', component: () => import('../views/AdminEmployeesView.vue'), meta: { roles: ['ADMIN'] } },
   { path: '/admin/users', component: () => import('../views/AdminUsersView.vue'), meta: { roles: ['ADMIN'] } }

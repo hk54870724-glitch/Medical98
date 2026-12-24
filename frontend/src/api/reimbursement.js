@@ -6,6 +6,7 @@ export const createApplication = (data) => http.post('/reimbursements', data);
 export const getMyApplications = (params) => http.get('/reimbursements/my', { params });
 export const getApplication = (id) => http.get(`/reimbursements/${id}`);
 export const getPendingApprovals = (params) => http.get('/reimbursements/approvals/pending', { params });
+export const getApprovalHistory = (params) => http.get('/reimbursements/approvals/history', { params });
 export const approveDetail = (data) => http.post('/reimbursements/approvals/approve', data);
 export const rejectDetail = (data) => http.post('/reimbursements/approvals/reject', data);
 export const batchApprove = (data) => http.post('/reimbursements/approvals/batch-approve', data);

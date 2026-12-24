@@ -9,6 +9,7 @@ router.get('/quota', controller.quota);
 router.get('/employees/lookup', requireRoles('HR','FINANCE','ADMIN'), controller.lookupEmployee);
 router.get('/my', requireRoles('EMPLOYEE','HR','FINANCE','ADMIN'), controller.myApplications);
 router.get('/approvals/pending', requireRoles('HR','FINANCE','ADMIN'), controller.pending);
+router.get('/approvals/history', requireRoles('HR','FINANCE','ADMIN'), controller.approvalHistory);
 router.post('/approvals/approve', requireRoles('HR','FINANCE','ADMIN'), controller.approve);
 router.post('/approvals/reject', requireRoles('HR','FINANCE','ADMIN'), controller.reject);
 router.post('/approvals/batch-approve', requireRoles('HR','FINANCE','ADMIN'), controller.batchApprove);

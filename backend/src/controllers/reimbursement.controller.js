@@ -9,6 +9,7 @@ export async function create(req,res){ return ok(res, await service.createApplic
 export async function myApplications(req,res){ return ok(res, await service.getMyApplications(req.currentUser, req.query)); }
 export async function detail(req,res){ return ok(res, await service.getApplication(req.currentUser, Number(req.params.id))); }
 export async function pending(req,res){ return ok(res, await service.pendingApprovals(req.query)); }
+export async function approvalHistory(req,res){ return ok(res, await service.approvalHistory(req.query)); }
 export async function approve(req,res){ return ok(res, await service.approveDetail(req.currentUser, validateApprovalPayload(req.body)), '审批通过'); }
 export async function reject(req,res){ return ok(res, await service.rejectDetail(req.currentUser, validateApprovalPayload(req.body)), '已驳回'); }
 export async function batchApprove(req,res){ return ok(res, await service.batchApprove(req.currentUser, req.body?.items ?? [])); }

@@ -443,6 +443,99 @@ export async function pendingApprovals({ yearId, employeeNo, department, applica
   });
 }
 
+// 只读：审批记录查询（方案1：管理端“审批记录/迁移审批记录”页面使用）
+export async function approvalHistory({ yearId, importBatchNo, operatorUserId, operatorUsername, action, applicationNo, employeeNo, page = 1, pageSize = 20 }) {
+  const pageNum = Math.max(1, Number(page) || 1);
+  const sizeNum = Math.min(500, Math.max(1, Number(pageSize) || 20));
+  const conditions = [];
+  const params = [];
+  if (yearId !== undefined && yearId !== null && String(yearId).trim() !== '') {
+    const n = Number(yearId);
+    if (!Number.isInteger(n)) throw new AppError('INVALID_FILTER', 'yearId 必须为整数', 422);
+    params.push(n); conditions.push(`y.id = $${params.length}`);
+  }
+  if (importBatchNo && String(importBatchNo).trim()) { params.push(String(importBatchNo).trim()); conditions.push(`d.import_batch_no = $${params.length}`); }
+  if (operatorUserId !== undefined && operatorUserId !== null && String(operatorUserId).trim() !== '') {
+    const n = Number(operatorUserId);
+    if (!Number.isInteger(n)) throw new AppError('INVALID_FILTER', 'operatorUserId 必须为整数', 422);
+    params.push(n); conditions.push(`a.operator_user_id = $${params.length}`);
+  }
+  if (operatorUsername && String(operatorUsername).trim()) { params.push(String(operatorUsername).trim()); conditions.push(`u.username = $${params.length}`); }
+  if (action && String(action).trim()) { params.push(String(action).trim().toUpperCase()); conditions.push(`a.action = $${params.length}`); }
+  if (applicationNo && String(applicationNo).trim()) { params.push(`%${String(applicationNo).trim()}%`); conditions.push(`ra.application_no ILIKE $${params.length}`); }
+  if (employeeNo && String(employeeNo).trim()) { params.push(`%${String(employeeNo).trim()}%`); conditions.push(`e.employee_no ILIKE $${params.length}`); }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const from = `FROM approval_records a
+    JOIN reimbursement_details d ON d.id = a.detail_id
+    JOIN reimbursement_applications ra ON ra.id = a.application_id
+    JOIN employees e ON e.id = ra.employee_id
+    JOIN reimbursement_years y ON y.id = ra.year_id
+    JOIN users u ON u.id = a.operator_user_id`;
+  return withTransaction(async client => {
+    const count = await client.query(`SELECT COUNT(*)::int AS total, COUNT(DISTINCT a.application_id)::int AS applications ${from} ${where}`, params);
+    // 汇总金额按“去重后的明细”求和，避免同一明细多次审批动作时重复累计
+    const sum = await client.query(`SELECT COALESCE(SUM(dd.reimbursement_amount),0)::numeric(14,2) AS reimb_amount, COUNT(*)::int AS details
+      FROM (SELECT DISTINCT a.detail_id ${from} ${where}) x
+      JOIN reimbursement_details dd ON dd.id = x.detail_id`, params);
+    const offset = (pageNum - 1) * sizeNum;
+    const listParams = [...params, sizeNum, offset];
+    const rows = await client.query(`SELECT a.id, a.detail_id, a.application_id, a.action, a.remark, a.created_at,
+             a.before_data->>'reimbursementAmount' AS before_amount,
+             a.after_data->>'reimbursementAmount' AS after_amount,
+             ra.application_no, to_char(ra.apply_date,'YYYY-MM-DD') AS apply_date, ra.status AS application_status,
+             e.employee_no, e.name AS employee_name, e.department,
+             d.invoice_name, d.invoice_no, to_char(d.invoice_date,'YYYY-MM-DD') AS invoice_date, d.total_amount, d.self_paid,
+             d.reimbursement_rate, d.reimbursement_amount, d.import_batch_no,
+             y.id AS year_id, y.year_no,
+             u.username AS operator_username, u.role_code AS operator_role
+      ${from} ${where}
+      ORDER BY a.created_at DESC, a.id DESC
+      LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`, listParams);
+    const total = count.rows[0].total;
+    const items = rows.rows.map(r => ({
+      id: r.id,
+      detailId: r.detail_id,
+      applicationId: r.application_id,
+      applicationNo: r.application_no,
+      yearId: r.year_id,
+      yearNo: r.year_no,
+      applyDate: r.apply_date,
+      applicationStatus: Number(r.application_status),
+      employeeNo: r.employee_no,
+      employeeName: r.employee_name,
+      department: r.department,
+      invoiceName: r.invoice_name,
+      invoiceNo: r.invoice_no,
+      invoiceDate: r.invoice_date,
+      totalAmount: Number(r.total_amount),
+      selfPaid: Number(r.self_paid),
+      reimbursementRate: Number(r.reimbursement_rate),
+      reimbursementAmount: Number(r.reimbursement_amount),
+      importBatchNo: r.import_batch_no,
+      action: r.action,
+      beforeReimbursementAmount: r.before_amount === null ? null : Number(r.before_amount),
+      afterReimbursementAmount: r.after_amount === null ? null : Number(r.after_amount),
+      operatorUsername: r.operator_username,
+      operatorRole: r.operator_role,
+      remark: r.remark,
+      createdAt: r.created_at
+    }));
+    return {
+      items,
+      page: pageNum,
+      pageSize: sizeNum,
+      total,
+      totalPages: Math.ceil(total / sizeNum),
+      summary: {
+        approvals: total,
+        applications: count.rows[0].applications,
+        details: sum.rows[0].details,
+        reimbAmount: Number(sum.rows[0].reimb_amount)
+      }
+    };
+  });
+}
+
 export async function getCategories() {
   return withTransaction(async client => {
     const rows = await client.query(`

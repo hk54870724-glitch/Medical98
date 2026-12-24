@@ -7,6 +7,7 @@
         <a-menu-item key="/my-applications">我的申请</a-menu-item>
         <a-menu-item v-if="canApprove" key="/approvals">审批</a-menu-item>
         <a-menu-item v-if="isAdmin" key="/admin/years">年度账套</a-menu-item>
+        <a-menu-item v-if="isAdmin" key="/admin/approval-history">审批记录</a-menu-item>
         <a-menu-item v-if="isAdmin" key="/admin/rules">报销规则</a-menu-item>
         <a-menu-item v-if="isAdmin" key="/admin/employees">员工主数据</a-menu-item>
         <a-menu-item v-if="isAdmin" key="/admin/users">账号</a-menu-item>
