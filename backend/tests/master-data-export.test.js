@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import { readWorkbook } from '../src/utils/xlsx.js';
-import { detectSheetKind, parseMasterData } from '../src/services/master-data-import.service.js';
+import { detectSheetKind, parseMasterData, TEMPLATE_SHEETS } from '../src/services/master-data-import.service.js';
 import {
   MASTER_SHEETS, SHEET_KEYS, buildMasterDataWorkbook, buildMasterDataBuffer,
   mapChildRow, mapEmployeeRow, mapUserRow
@@ -115,6 +115,20 @@ test('空表（0 条数据）仍保留表头，可被导入器识别且不报错
 
 test('非法导出范围校验：未知 Sheet 名抛出明确错误', () => {
   assert.throws(() => buildMasterDataWorkbook({ include: ['unknown'] }), /无效的导出范围/);
+});
+
+test('导入模板（--template）与导出格式的 Sheet 名、列名和顺序一致（仅必填星号不同）', () => {
+  assert.equal(TEMPLATE_SHEETS.length, SHEET_KEYS.length);
+  for (const key of SHEET_KEYS) {
+    const spec = MASTER_SHEETS[key];
+    const tpl = TEMPLATE_SHEETS.find(s => s.name === spec.name);
+    assert.ok(tpl, `导入模板缺少 Sheet「${spec.name}」`);
+    // 去掉模板表头的必填星号后，必须与导出表头逐列相同（含「子女报销失效日」列）
+    assert.deepEqual(tpl.headers.map(h => h.replace(/[*＊]/g, '')), spec.headers);
+    assert.equal(tpl.sample.length, spec.headers.length, `模板「${spec.name}」样例行与表头列数不一致`);
+  }
+  const childrenTpl = TEMPLATE_SHEETS.find(s => s.name === '子女');
+  assert.deepEqual(childrenTpl.headers, ['工号*', '子女姓名*', '性别', '出生日期', '子女报销失效日', '启用']);
 });
 
 test('未传或空 include 均等价于导出全部 Sheet', () => {

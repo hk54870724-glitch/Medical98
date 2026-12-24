@@ -39,6 +39,26 @@ COLUMN_ALIASES.roster = {
   disabledDate: COLUMN_ALIASES.children.disabledDate
 };
 
+// 导入模板（--template）结构：Sheet 名、列名与顺序必须与导出格式（master-data-export.service.js 的 MASTER_SHEETS）一致，
+// 导出文件因此可直接当作模板使用；表头里的“*”仅提示必填，导入器 normalizeHeader 会自动去掉。
+export const TEMPLATE_SHEETS = [
+  {
+    name: '员工',
+    headers: ['工号*', '姓名*', '性别*', '部门', '入职日期*', '离职日期', '状态', '启用'],
+    sample: ['5000107', '张三', '男', '品质', '2015-10-21', '', '在职', '是']
+  },
+  {
+    name: '子女',
+    headers: ['工号*', '子女姓名*', '性别', '出生日期', '子女报销失效日', '启用'],
+    sample: ['5000107', '张小宝', '男', '2018-05-01', '', '是']
+  },
+  {
+    name: '员工账号',
+    headers: ['用户名*', '角色', '初始密码', '启用'],
+    sample: ['5000107', 'EMPLOYEE', '', '是']
+  }
+];
+
 // 关键字顺序影响判定优先级：账号/子女关键字更具体，需先于“员工”判定，否则“员工账号”会被误判为员工表
 const SHEET_KEYWORDS = {
   users: ['账号', '账户', '用户', '登录', 'account', 'user', 'login'],

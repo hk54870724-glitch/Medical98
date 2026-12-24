@@ -19,7 +19,7 @@ import path from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
 import ExcelJS from 'exceljs';
 import { pool } from '../src/db/pool.js';
-import { assertPasswordPolicy, importMasterData, parseMasterData, previewChanges } from '../src/services/master-data-import.service.js';
+import { TEMPLATE_SHEETS, assertPasswordPolicy, importMasterData, parseMasterData, previewChanges } from '../src/services/master-data-import.service.js';
 import { readWorkbook } from '../src/utils/xlsx.js';
 
 const KINDS = ['employees', 'children', 'users'];
@@ -161,23 +161,7 @@ function filterValidRows(parsed) {
 
 async function writeTemplate(target) {
   const wb = new ExcelJS.Workbook();
-  const sheets = [
-    {
-      name: '员工',
-      headers: ['工号*', '姓名*', '性别*', '部门', '入职日期*', '离职日期', '状态', '启用'],
-      sample: ['5000107', '张三', '男', '品质', '2015-10-21', '', '在职', '是']
-    },
-    {
-      name: '子女',
-      headers: ['工号*', '子女姓名*', '性别', '出生日期', '启用'],
-      sample: ['5000107', '张小宝', '男', '2018-05-01', '是']
-    },
-    {
-      name: '员工账号',
-      headers: ['用户名*', '角色', '初始密码', '启用'],
-      sample: ['5000107', 'EMPLOYEE', '', '是']
-    }
-  ];
+  const sheets = TEMPLATE_SHEETS;
   for (const s of sheets) {
     const ws = wb.addWorksheet(s.name);
     ws.addRow(s.headers);
@@ -189,7 +173,7 @@ async function writeTemplate(target) {
   [
     ['列/表', '说明'],
     ['员工 Sheet', '每行一名员工；工号为唯一键，已存在则更新。性别：男/女（或 M/F）。状态：在职/离职/退休（或 ACTIVE/RESIGNED/RETIRED），留空按在职。启用：是/否，留空按是。'],
-    ['子女 Sheet', '每行一名子女；工号需对应员工 Sheet 或库中已有员工。同一员工的子女按“姓名+出生日期”判重。'],
+    ['子女 Sheet', '每行一名子女；工号需对应员工 Sheet 或库中已有员工。同一员工的子女按“姓名+出生日期”判重。“子女报销失效日”填写后该子女自动置为停用并记录失效日；留空则按“启用”列（是/否）判断。'],
     ['员工账号 Sheet', '可省略。省略时系统按“用户名=工号”为全部导入员工自动建号（EMPLOYEE 角色）。需要创建 HR/FINANCE/ADMIN 账号时在此填写。'],
     ['初始密码', '账号 Sheet 的“初始密码”留空时使用命令行 --password 传入的统一初始密码；所有新建账号首次登录必须改密。'],
     ['日期格式', '支持 2026-09-01、2026/9/1、2026.9.1、20260901、2026年9月1日，也支持 Excel 日期单元格。'],

@@ -8,6 +8,8 @@
 - 管理员接口：`GET /api/v1/admin/master-data/export`（ADMIN 角色），支持 `only=employees,children,users`、`enabledOnly=true`。
 - 前端「员工管理」页新增 **导出主数据(Excel)** 按钮（`frontend/src/views/AdminEmployeesView.vue`、`frontend/src/api/admin.js`）。
 - `backend/package.json` 新增脚本 `export:master`，`lint` 增加新脚本语法检查。
+- 修复导入模板（`npm run template:master`）子女 Sheet 漏列问题：补齐「子女报销失效日」列（位于出生日期与启用之间），
+  模板与导出格式的 Sheet 名、列名、顺序完全一致；`填写说明` 同步补充该列用法。
 - 无数据库 DDL 变更、无新增 npm 依赖（沿用已有 `exceljs`）。
 
 ## 服务器更新步骤（C:\Apps\Medical）
