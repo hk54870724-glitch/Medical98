@@ -50,8 +50,12 @@ export function excelSerialToYmd(serial) {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
 }
 
-// 本地时区的 Date → YYYY-MM-DD（避免 toISOString 造成的跨日偏移）
+// 统一转 YYYY-MM-DD（本地时区 Date；已是 YYYY-MM-DD 文本则原样返回，避免二次时区换算造成跨日）
 export function toYmd(date) {
+  if (typeof date === 'string') {
+    const s = date.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  }
   const d = date instanceof Date ? date : new Date(date);
   if (Number.isNaN(d.getTime())) return '';
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

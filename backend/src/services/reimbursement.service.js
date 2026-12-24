@@ -7,6 +7,11 @@ import {
   findPendingDetail, findApplicationCreator
 } from '../repositories/reimbursement.repository.js';
 
+// 本地时区的当天日期，统一输出 YYYY-MM-DD（避免 toISOString 在凌晨 0~8 点取到前一天）
+function localYmd(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function assertYearApplicationAllowed(year, nowYear) {
   if (!year || year.status !== 'ACTIVE') throw new AppError('YEAR_APPLICATION_DISABLED', '该报销年度未启用或已关闭', 422);
   if (year.year_no !== nowYear && !year.allow_backfill) throw new AppError('YEAR_BACKFILL_DISABLED', '该报销年度当前不允许补登', 422);
@@ -103,7 +108,7 @@ export async function getContext(user) {
     const setting = await client.query(`SELECT param_value FROM system_parameters WHERE param_key='children_visible' LIMIT 1`);
     const childrenVisible = String(setting.rows[0]?.param_value ?? 'true').toLowerCase() === 'true';
     const children = employee && childrenVisible ? (await getChildren(client, employee.id)).map(mapChild) : [];
-    return { currentDate: new Date().toISOString().slice(0, 10), defaultYear: mapYear(defaultYear), availableYears: years.rows.map(mapYear), employee: employee ? mapEmployee(employee) : null, children, canSubmitForOthers: canSubmitForOthers(user.role_code) };
+    return { currentDate: localYmd(), defaultYear: mapYear(defaultYear), availableYears: years.rows.map(mapYear), employee: employee ? mapEmployee(employee) : null, children, canSubmitForOthers: canSubmitForOthers(user.role_code) };
   });
 }
 

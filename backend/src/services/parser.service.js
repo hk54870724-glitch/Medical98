@@ -6,7 +6,15 @@ import { AppError } from '../utils/http.js';
 import { env } from '../config/env.js';
 
 function normalizeText(text){return String(text||'').replace(/\u0000/g,'').replace(/\r/g,'\n');}
-function normalizeDate(v){return String(v||'').replace(/年/g,'-').replace(/月/g,'-').replace(/日/g,'').replace(/[.\/]/g,'-');}
+// 票面日期统一成 YYYY-MM-DD（补零并校验真实日期），无法识别时返回空串交由人工填写
+function normalizeDate(v){
+  const raw=String(v||'').replace(/年/g,'-').replace(/月/g,'-').replace(/日/g,'').replace(/[.\/]/g,'-').trim();
+  const m=raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if(!m) return '';
+  const iso=`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
+  const d=new Date(`${iso}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0,10)===iso ? iso : '';
+}
 function cleanValue(v){ return String(v||'').replace(/[\r\n]+/g,' ').replace(/\s{2,}/g,' ').trim(); }
 function parseMoney(v){ const n=Number(String(v||'').replace(/[￥¥,\s]/g,'')); return Number.isFinite(n)?n:0; }
 function normalizeName(v){

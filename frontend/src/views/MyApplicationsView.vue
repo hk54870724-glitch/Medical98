@@ -6,8 +6,8 @@
         <template #columns>
           <a-table-column title="申请单号" data-index="applicationNo"/>
           <a-table-column title="年度" data-index="yearNo"/>
-          <a-table-column title="报销月">
-            <template #cell="{ record }">{{ formatYearMonth(record.applyDate) }}</template>
+          <a-table-column title="报销日期">
+            <template #cell="{ record }">{{ formatDate(record.applyDate) }}</template>
           </a-table-column>
           <a-table-column title="发票姓名" data-index="invoiceName"/>
           <a-table-column title="发票号码" data-index="invoiceNo"/>
@@ -33,6 +33,7 @@
 import { onMounted, ref } from 'vue';
 import MainLayout from '../layouts/MainLayout.vue';
 import { getMyApplications } from '../api/reimbursement';
+import { formatDate } from '../utils/date';
 
 const rows = ref([]);
 const yearTotals = ref([]);
@@ -42,15 +43,7 @@ const total = ref(0);
 
 const statusText = (s) => ['待审批', '已通过', '已驳回'][s] ?? '-';
 
-// 后端返回 date 类型为 UTC ISO 字符串（如 2026-09-19T16:00:00.000Z），按本地时区格式化为 年份月
-const formatYearMonth = (iso) => {
-  if (!iso) return '-';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return `${d.getFullYear()}年${String(d.getMonth() + 1).padStart(2, '0')}月`;
-};
-
-// 申请单号、年度、报销月三列按明细行数合并
+// 申请单号、年度、报销日期三列按明细行数合并
 const spanMethod = ({ rowIndex, columnIndex }) => {
   const row = rows.value[rowIndex];
   if (!row) return { rowspan: 1, colspan: 1 };

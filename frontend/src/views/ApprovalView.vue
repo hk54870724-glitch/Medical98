@@ -11,7 +11,9 @@
         <template #columns>
           <a-table-column title="申请单" data-index="applicationNo" />
           <a-table-column title="员工" data-index="employeeName" />
-          <a-table-column title="报销年月" data-index="applyDate" />
+          <a-table-column title="报销日期">
+            <template #cell="{ record }">{{ formatDate(record.applyDate) }}</template>
+          </a-table-column>
           <a-table-column title="发票姓名" data-index="invoiceName" />
           <a-table-column title="发票号码" data-index="invoiceNo" />
           <a-table-column title="发票日期">
@@ -57,7 +59,7 @@
             <a-option v-for="t in availableTypes" :key="t.id" :value="t.id">{{ t.name }}（{{ Math.round(t.reimbursementRate * 100) }}%）</a-option>
           </a-select>
         </a-form-item>
-        <a-form-item label="报销年月（可修正）">
+        <a-form-item label="报销日期（可修正）">
           <a-date-picker v-model="form.applyDate" value-format="YYYY-MM-DD" style="width:100%" />
         </a-form-item>
         <a-form-item label="审批备注">
@@ -75,6 +77,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { Message } from '@arco-design/web-vue';
 import MainLayout from '../layouts/MainLayout.vue';
 import { getPendingApprovals, approveDetail, rejectDetail, batchApprove, batchReject, getCategories } from '../api/reimbursement';
+import { formatDate } from '../utils/date';
 
 const items = ref([]);
 const selectedKeys = ref([]);
@@ -98,13 +101,6 @@ const previewAmount = computed(() => Math.round(Number(form.selfPaid || 0) * Num
 const pagination = computed(() => ({ current: page.value, pageSize: pageSize.value, total: total.value, showTotal: true, showPageSize: true, pageSizeOptions: [10, 20, 50, 100] }));
 
 const error = e => Message.error({ content: e.message || '操作失败', duration: 5000 });
-// 后端 date 列为本地零点时间，按本地时区格式化为 YYYY-MM-DD，避免直接展示 ISO 串
-const formatDate = (value) => {
-  if (!value) return '-';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return String(value);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
 const load = async () => {
   const r = await getPendingApprovals({ page: page.value, pageSize: pageSize.value });
   items.value = r.data.items || [];
@@ -128,7 +124,7 @@ const openApprove = (record) => {
 };
 const closeApprove = () => { approveVisible.value = false; editing.value = null; };
 const submitApprove = async () => {
-  if (!form.applyDate) { Message.error({ content: '请选择报销年月', duration: 5000 }); return false; }
+  if (!form.applyDate) { Message.error({ content: '请选择报销日期', duration: 5000 }); return false; }
   try {
     await approveDetail({ detailId: editing.value.detailId, selfPaid: form.selfPaid, reimbursementTypeId: form.reimbursementTypeId, applyDate: form.applyDate, remark: form.remark });
     Message.success('已通过');

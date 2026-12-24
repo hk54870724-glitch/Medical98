@@ -33,7 +33,7 @@
         </div>
       </div>
 
-      <a-table :data="items" :loading="loading" :pagination="false" row-key="id" :scroll="{ x: 1500 }">
+      <a-table :data="items" :loading="loading" :pagination="false" row-key="id" :scroll="{ x: 1640 }">
         <template #columns>
           <a-table-column title="申请单号" data-index="applicationNo" :width="140" />
           <a-table-column title="年度" data-index="yearNo" :width="70" />
@@ -42,7 +42,12 @@
           </a-table-column>
           <a-table-column title="发票姓名" data-index="invoiceName" :width="100" />
           <a-table-column title="发票号码" data-index="invoiceNo" :width="130" />
-          <a-table-column title="发票日期" data-index="invoiceDate" :width="110" />
+          <a-table-column title="发票日期" :width="110">
+            <template #cell="{ record }">{{ formatDate(record.invoiceDate) }}</template>
+          </a-table-column>
+          <a-table-column title="报销日期" :width="110">
+            <template #cell="{ record }">{{ formatDate(record.applyDate) }}</template>
+          </a-table-column>
           <a-table-column title="个人自付" :width="100">
             <template #cell="{ record }">{{ money(record.selfPaid) }}</template>
           </a-table-column>
@@ -59,7 +64,7 @@
           </a-table-column>
           <a-table-column title="审批人" data-index="operatorUsername" :width="120" />
           <a-table-column title="审批时间" :width="165">
-            <template #cell="{ record }">{{ fmtTime(record.createdAt) }}</template>
+            <template #cell="{ record }">{{ formatDateTime(record.createdAt) }}</template>
           </a-table-column>
           <a-table-column title="备注" data-index="remark" :width="260" ellipsis tooltip />
         </template>
@@ -78,6 +83,7 @@ import { Message } from '@arco-design/web-vue';
 import MainLayout from '../layouts/MainLayout.vue';
 import { getApprovalHistory } from '../api/reimbursement';
 import { adminYears } from '../api/admin';
+import { formatDate, formatDateTime } from '../utils/date';
 
 const DEFAULT_BATCH = 'MIG-20261223-A2026';
 const DEFAULT_OPERATOR = 'mig_approver';
@@ -103,13 +109,6 @@ const money = v => Number(v || 0).toLocaleString('zh-CN', { minimumFractionDigit
 const rate = v => `${Math.round(Number(v || 0) * 100)}%`;
 const actionLabel = v => ({ APPROVE: '通过', REJECT: '驳回', EDIT: '修改' })[v] || v || '-';
 const actionColor = v => ({ APPROVE: 'green', REJECT: 'red', EDIT: 'orange' })[v] || 'gray';
-const fmtTime = v => {
-  if (!v) return '-';
-  const d = new Date(v);
-  if (Number.isNaN(d.getTime())) return String(v);
-  const p = n => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-};
 const defaultYearId = () => {
   const y = years.value.find(x => Number(x.year_no) === DEFAULT_YEAR_NO);
   return y ? y.id : undefined;
