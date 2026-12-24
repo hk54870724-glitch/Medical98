@@ -1,6 +1,6 @@
 import { query, withTransaction } from '../db/pool.js';
 import { AppError } from '../utils/http.js';
-import { hashPassword } from '../utils/password.js';
+import { hashPassword, validatePasswordPolicy } from '../utils/password.js';
 import { normalizeDateValue, readWorkbook, toYmd } from '../utils/xlsx.js';
 
 // ============ 表头别名（中英文/常见导出变体） ============
@@ -354,13 +354,9 @@ function requiredHint(kind) {
   }[kind] ?? '关键列';
 }
 
-// 统一初始密码校验（与账号管理保持一致）
+// 初始密码校验（与账号管理保持一致；默认仅要求最小长度，可通过环境变量开启强密码）
 export function assertPasswordPolicy(password) {
-  const text = String(password ?? '');
-  if (text.length < 8) throw new AppError('PASSWORD_TOO_SHORT', '初始密码至少8位，且必须同时包含大写字母、小写字母和数字', 422);
-  if (!/[A-Z]/.test(text) || !/[a-z]/.test(text) || !/\d/.test(text)) throw new AppError('PASSWORD_COMPLEXITY', '初始密码必须同时包含大写字母、小写字母和数字', 422);
-  if (Buffer.byteLength(text, 'utf8') > 72) throw new AppError('PASSWORD_TOO_LONG', '初始密码不能超过72字节', 422);
-  return text;
+  return validatePasswordPolicy(password, { label: '初始密码' });
 }
 
 // ============ 写库（单事务，按唯一键幂等 upsert） ============

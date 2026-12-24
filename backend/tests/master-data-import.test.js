@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import { excelSerialToYmd, normalizeDateValue, readWorkbook } from '../src/utils/xlsx.js';
 import { assertPasswordPolicy, buildColumnMap, detectSheetKind, parseMasterData } from '../src/services/master-data-import.service.js';
+import { env } from '../src/config/env.js';
 
 // 在内存里构造一个工作簿，避免测试依赖外部文件
 async function buildWorkbook(sheets) {
@@ -200,10 +201,20 @@ test('仅提供子女 Sheet 时也能解析（员工按库中已有工号匹配�
   assert.ok(parsed.warnings.some(w => w.includes('未提供员工数据')));
 });
 
-test('初始密码策略与账号管理保持一致', () => {
-  assert.equal(assertPasswordPolicy('Verify12345'), 'Verify12345');
-  assert.throws(() => assertPasswordPolicy('verify12345'), (e) => e.code === 'PASSWORD_COMPLEXITY');
-  assert.throws(() => assertPasswordPolicy('Ab1'), (e) => e.code === 'PASSWORD_TOO_SHORT');
+test('初始密码策略：默认8位非强密，可配置开启强密', () => {
+  const original = env.PASSWORD_REQUIRE_COMPLEXITY;
+  try {
+    env.PASSWORD_REQUIRE_COMPLEXITY = false;
+    assert.equal(assertPasswordPolicy('psns2027'), 'psns2027');
+    assert.equal(assertPasswordPolicy('Verify12345'), 'Verify12345');
+    assert.throws(() => assertPasswordPolicy('Ab1'), (e) => e.code === 'PASSWORD_TOO_SHORT');
+    env.PASSWORD_REQUIRE_COMPLEXITY = true;
+    assert.throws(() => assertPasswordPolicy('psns2027'), (e) => e.code === 'PASSWORD_COMPLEXITY');
+    assert.throws(() => assertPasswordPolicy('verify12345'), (e) => e.code === 'PASSWORD_COMPLEXITY');
+    assert.equal(assertPasswordPolicy('Verify12345'), 'Verify12345');
+  } finally {
+    env.PASSWORD_REQUIRE_COMPLEXITY = original;
+  }
 });
 
 // ===== 真实花名册（员工与子女同行的扁平表）=====

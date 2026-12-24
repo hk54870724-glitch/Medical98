@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { withTransaction, query } from '../db/pool.js';
-import { hashPassword } from '../utils/password.js';
+import { hashPassword, validatePasswordPolicy } from '../utils/password.js';
 import { AppError } from '../utils/http.js';
 import { parseCsv } from '../utils/csv.js';
 
@@ -95,9 +95,7 @@ export async function createUser(user,p){
   if(!/^[A-Za-z0-9_.-]{2,50}$/.test(username)) throw new AppError('USERNAME_INVALID','用户名只能包含字母、数字、下划线、点或短横线，长度2-50位',422);
   if(!['EMPLOYEE','HR','FINANCE','ADMIN'].includes(roleCode)) throw new AppError('ROLE_INVALID','请选择有效的用户角色',422);
   if(!password) throw new AppError('PASSWORD_REQUIRED','初始密码不能为空',422);
-  if(password.length<8) throw new AppError('PASSWORD_TOO_SHORT','密码至少8位，且必须同时包含大写字母、小写字母和数字',422);
-  if(Buffer.byteLength(password,'utf8')>72) throw new AppError('PASSWORD_TOO_LONG','密码不能超过72字节',422);
-  if(!/[A-Z]/.test(password)||!/[a-z]/.test(password)||!/\d/.test(password)) throw new AppError('PASSWORD_COMPLEXITY','密码必须同时包含大写字母、小写字母和数字',422);
+  validatePasswordPolicy(password, { label: '密码' });
   const employeeId=p.employeeId==null||p.employeeId===''?null:Number(p.employeeId);
   if(roleCode==='EMPLOYEE'){ if(!Number.isInteger(employeeId)||employeeId<=0) throw new AppError('EMPLOYEE_BINDING_REQUIRED','员工角色必须绑定员工主数据，请选择对应员工',422); const er=await query(`SELECT 1 FROM employees WHERE id=$1 AND enabled=true`,[employeeId]); if(!er.rowCount) throw new AppError('EMPLOYEE_BINDING_INVALID','绑定的员工主数据不存在或已停用',422); }
   try { const r=await query(`INSERT INTO users(username,password_hash,role_code,employee_id,enabled,must_change_password) VALUES($1,$2,$3,$4,$5,true) RETURNING id,username,role_code,employee_id,enabled,must_change_password`,[username,await hashPassword(password),roleCode,employeeId,p.enabled!==false]);return r.rows[0]; } catch(e){ if(e?.code==='23505') throw new AppError('USERNAME_DUPLICATE',`用户名“${username}”已存在，请更换用户名`,409); throw e; } }
@@ -109,7 +107,7 @@ export async function updateUser(user,id,p){
   const enabled=p.enabled!==undefined?p.enabled:cur.enabled;
   const r=await query(`UPDATE users SET role_code=$1,employee_id=$2,enabled=$3,updated_at=NOW() WHERE id=$4 RETURNING id,username,role_code,employee_id,enabled,must_change_password`,[roleCode,roleCode==='EMPLOYEE'?employeeId:null,enabled,id]);return r.rows[0];
 }
-export async function resetPassword(user,id,p){const password=String(p.password||''); if(password.length<8||!/[A-Z]/.test(password)||!/[a-z]/.test(password)||!/[0-9]/.test(password)) throw new AppError('PASSWORD_COMPLEXITY','密码至少8位，且必须同时包含大写字母、小写字母和数字',422); if(Buffer.byteLength(password,'utf8')>72) throw new AppError('PASSWORD_TOO_LONG','密码不能超过72字节',422); const hash=await hashPassword(password);const r=await query(`UPDATE users SET password_hash=$1,must_change_password=true,updated_at=NOW() WHERE id=$2 RETURNING id,username,role_code`,[hash,id]);if(!r.rowCount)throw new AppError('USER_NOT_FOUND','账号不存在',404);return r.rows[0];}
+export async function resetPassword(user,id,p){const password=String(p.password||''); validatePasswordPolicy(password, { label: '密码' }); const hash=await hashPassword(password);const r=await query(`UPDATE users SET password_hash=$1,must_change_password=true,updated_at=NOW() WHERE id=$2 RETURNING id,username,role_code`,[hash,id]);if(!r.rowCount)throw new AppError('USER_NOT_FOUND','账号不存在',404);return r.rows[0];}
 export async function setUserEnabled(user,id,enabled){const r=await query(`UPDATE users SET enabled=$1,updated_at=NOW() WHERE id=$2 RETURNING id,username,role_code,enabled`,[enabled,id]);if(!r.rowCount)throw new AppError('USER_NOT_FOUND','账号不存在',404);return r.rows[0];}
 export async function getParameters(){const r=await query(`SELECT param_key,param_value,param_type,description FROM system_parameters ORDER BY param_key`); return r.rows;}
 export async function updateParameters(user,p){return withTransaction(async c=>{for(const [key,value] of Object.entries(p)){await c.query(`INSERT INTO system_parameters(param_key,param_value,param_type,description) VALUES($1,$2,'STRING','') ON CONFLICT(param_key) DO UPDATE SET param_value=EXCLUDED.param_value,updated_at=NOW()`,[key,String(value)]);} return (await c.query(`SELECT param_key,param_value,param_type,description FROM system_parameters ORDER BY param_key`)).rows;});}
