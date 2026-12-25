@@ -25,3 +25,6 @@ Thumbs.db
 # IDE
 .idea/
 .vscode/
+
+# 票据文件存储目录（运行时生成）
+files/

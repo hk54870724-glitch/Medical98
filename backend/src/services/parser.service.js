@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import { AppError } from '../utils/http.js';
 import { env } from '../config/env.js';
+import { localDateStamp, resolveStoredPath } from '../utils/storage.js';
 
 function normalizeText(text){return String(text||'').replace(/\u0000/g,'').replace(/\r/g,'\n');}
 // 票面日期统一成 YYYY-MM-DD（补零并校验真实日期），无法识别时返回空串交由人工填写
@@ -184,7 +185,7 @@ export async function saveUploadedFile(file){
   if(!allowed.includes(file.mimetype)&&!/[.]ofd$/i.test(file.originalname))throw new AppError('FILE_TYPE_NOT_ALLOWED','只允许PDF、OFD、JPG、PNG、WEBP文件',422);
   if(file.size>env.MAX_UPLOAD_MB*1024*1024)throw new AppError('FILE_TOO_LARGE','文件超过大小限制',422);
   const ext=path.extname(file.originalname).toLowerCase().replace('.','')||'bin'; const hash=crypto.createHash('sha256').update(file.buffer).digest('hex');
-  const day=new Date().toISOString().slice(0,10).replaceAll('-',''); const relative=path.join(day,`${hash}.${ext}`); const full=path.resolve(env.FILE_STORAGE_ROOT,relative);
+  const day=localDateStamp(); const relative=path.join(day,`${hash}.${ext}`); const full=resolveStoredPath(relative);
   await fs.mkdir(path.dirname(full),{recursive:true}); await fs.writeFile(full,file.buffer,{flag:'wx'}).catch(async e=>{if(e.code!=='EEXIST')throw e;});
   return {relativePath:relative,storageName:`${hash}.${ext}`,sha256:hash,size:file.size,type:ext.toUpperCase(),originalName:file.originalname};
 }

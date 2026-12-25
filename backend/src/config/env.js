@@ -14,7 +14,9 @@ const envSchema = z.object({
   SESSION_MAX_AGE_MS: z.coerce.number().int().positive().default(7200000),
   SESSION_SECURE: z.enum(['true', 'false']).default('false'),
   SESSION_SAME_SITE: z.enum(['lax', 'strict', 'none']).default('lax'),
-  FILE_STORAGE_ROOT: z.string().min(1),
+  // 票据文件存储根目录：默认 files（相对项目主目录解析，即 <主目录>/files）；
+  // 也可填相对项目主目录的路径或绝对路径，详见 utils/storage.js
+  FILE_STORAGE_ROOT: z.string().trim().default('files'),
   MAX_UPLOAD_MB: z.coerce.number().int().positive().max(200).default(20),
   DEFAULT_ADMIN_USERNAME: z.string().default('admin'),
   DEFAULT_ADMIN_PASSWORD: z.string().min(8).default('admin123'),
