@@ -139,16 +139,27 @@ export async function fetchMasterData({ include, enabledOnly = false } = {}) {
   }
 
   if (keys.includes('users')) {
+    // 账号只在职员工：导出「员工账号」Sheet 时排除绑定非在职（退休/离职/停用）员工的 EMPLOYEE 账号，
+    // 保证导出的文件再导入时不会去创建/启用非在职员工账号；管理类账号（ADMIN/HR/FINANCE）始终保留。
     const r = enabledOnly
       ? await query(
         `SELECT u.username, u.role_code, u.enabled
          FROM users u
-         WHERE u.employee_id IN (SELECT id FROM employees WHERE enabled = true)
+         WHERE u.employee_id IN (SELECT id FROM employees WHERE enabled = true AND employment_status = 'ACTIVE')
             OR (u.role_code = 'EMPLOYEE' AND EXISTS (
-                  SELECT 1 FROM employees e WHERE e.enabled = true AND e.employee_no = u.username))
+                  SELECT 1 FROM employees e WHERE e.enabled = true AND e.employment_status = 'ACTIVE' AND e.employee_no = u.username))
          ORDER BY u.username`
       )
-      : await query(`SELECT username, role_code, enabled FROM users ORDER BY username`);
+      : await query(
+        `SELECT u.username, u.role_code, u.enabled
+         FROM users u
+         WHERE u.role_code <> 'EMPLOYEE'
+            OR EXISTS (
+              SELECT 1 FROM employees e
+              WHERE e.enabled = true AND e.employment_status = 'ACTIVE'
+                AND (e.id = u.employee_id OR (u.employee_id IS NULL AND e.employee_no = u.username)))
+         ORDER BY u.username`
+      );
     data.users = r.rows;
   }
 

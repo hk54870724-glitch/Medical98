@@ -25,7 +25,7 @@ export const createChild = (employeeId, data) => http.post(`/admin/employees/${e
 export const updateChild = (id, data) => http.put(`/admin/children/${id}`, data);
 export const deleteChild = (id, data) => http.delete(`/admin/children/${id}`, { data });
 export const enableChild = (id) => http.post(`/admin/children/${id}/enable`);
-export const users = () => http.get('/admin/users');
+export const users = (params) => http.get('/admin/users', { params });
 export const createUser = (data) => http.post('/admin/users', data);
 export const updateUser = (id, data) => http.put(`/admin/users/${id}`, data);
 export const resetPassword = (id, data) => http.post(`/admin/users/${id}/reset-password`, data);

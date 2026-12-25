@@ -2,6 +2,7 @@ import { query, withTransaction } from '../db/pool.js';
 import { AppError } from '../utils/http.js';
 import { hashPassword, validatePasswordPolicy } from '../utils/password.js';
 import { normalizeDateValue, readWorkbook, toYmd } from '../utils/xlsx.js';
+import { employmentStatusLabel, isActiveEmployee } from '../utils/account.js';
 
 // ============ 表头别名（中英文/常见导出变体） ============
 export const COLUMN_ALIASES = {
@@ -325,9 +326,10 @@ export function parseMasterData(sheets, { sheetMap = {}, columnMap = {} } = {}) 
     }
   }
 
-  // ---- 账号行（可选；未提供时按“全部员工自动建号”处理） ----
+  // ---- 账号行（可选；未提供时按“在职且启用的员工自动建号”处理） ----
   if (nested.users.length) {
     const sheetName = headerRows.users.sheet;
+    const seenUsernames = new Set();
     for (const item of nested.users) {
       const username = item.pick('username');
       const roleCode = (item.pick('roleCode') || 'EMPLOYEE').toUpperCase();
@@ -337,7 +339,12 @@ export function parseMasterData(sheets, { sheetMap = {}, columnMap = {} } = {}) 
       const fail = message => errors.push({ sheet: sheetName, row: item.rowNumber, message });
 
       if (!username) fail('缺少用户名/工号');
+      else if (seenUsernames.has(username)) fail(`用户名在文件中重复：${username}`);
+      else seenUsernames.add(username);
       if (!ROLE_CODES.includes(roleCode)) fail(`角色无效：${item.pick('roleCode')}（可选 EMPLOYEE/HR/FINANCE/ADMIN）`);
+      if (password) {
+        try { validatePasswordPolicy(password, { label: '初始密码' }); } catch (e) { fail(`账号「${username || '(空)'}」${e.message}`); }
+      }
       if (errors.length > before) continue;
       users.push({ rowNumber: item.rowNumber, username, roleCode, password, enabled });
     }
@@ -353,8 +360,15 @@ export function parseMasterData(sheets, { sheetMap = {}, columnMap = {} } = {}) 
     warnings.push(`共 ${hireDateMissingCount} 条记录未提供入职日期，导入时将保留库中现有入职日期（库中不存在该员工时会报错）`);
   }
   for (const u of users) {
-    if (u.roleCode === 'EMPLOYEE' && !seenEmployeeNos.has(u.username)) {
+    if (u.roleCode !== 'EMPLOYEE') continue;
+    if (!seenEmployeeNos.has(u.username)) {
       warnings.push(`账号「${u.username}」（第 ${u.rowNumber} 行）未出现在员工数据中，将按库中已有工号匹配`);
+    } else {
+      const emp = employeeByNo.get(u.username);
+      if (emp && !isActiveEmployee(emp)) {
+        const statusText = emp.employmentStatus === 'RETIRED' ? '退休' : emp.employmentStatus === 'RESIGNED' ? '离职' : '停用';
+        warnings.push(`账号「${u.username}」（第 ${u.rowNumber} 行）对应员工为${statusText}状态，只有在职且启用的员工才能保留账号，导入时会忽略该账号`);
+      }
     }
   }
 
@@ -391,7 +405,7 @@ export async function importMasterData({ operatorUserId, employees, children, us
     const stats = {
       employees: { inserted: 0, updated: 0 },
       children: { inserted: 0, updated: 0 },
-      users: { inserted: 0, updated: 0, skipped: 0 }
+      users: { inserted: 0, updated: 0, disabled: 0, unchanged: 0, skipped: 0 }
     };
 
     // 1) 员工：按工号 upsert；入职日期留空时保留库中现值
@@ -440,31 +454,72 @@ export async function importMasterData({ operatorUserId, employees, children, us
       }
     }
 
-    // 3) 账号：默认给全部员工按“用户名=工号”建号；账号 Sheet 可覆盖角色/密码/启用
+    // 3) 账号：只为“在职且启用”的员工按“用户名=工号”建号/维护；账号 Sheet 可覆盖角色/密码/启用。
+    //    退休、离职、已停用员工不建号；其已有的 EMPLOYEE 账号会被停用（不删除，保留审计关联）。
     const userOverrides = new Map(users.map(u => [u.username, u]));
     const targets = [];
     for (const e of employees) {
+      const employeeId = employeeIdByNo.get(e.employeeNo);
       const override = userOverrides.get(e.employeeNo);
-      targets.push({
-        username: e.employeeNo,
-        roleCode: override?.roleCode ?? 'EMPLOYEE',
-        password: override?.password ?? defaultPassword,
-        enabled: override?.enabled ?? e.enabled,
-        employeeId: employeeIdByNo.get(e.employeeNo)
-      });
-      if (override) userOverrides.delete(e.employeeNo);
+      if (isActiveEmployee(e)) {
+        const roleCode = override?.roleCode ?? 'EMPLOYEE';
+        targets.push({
+          username: e.employeeNo,
+          roleCode,
+          password: override?.password ?? defaultPassword,
+          enabled: override?.enabled ?? e.enabled,
+          employeeId: roleCode === 'EMPLOYEE' ? employeeId : null
+        });
+        if (override) userOverrides.delete(e.employeeNo);
+      } else {
+        // 非在职员工的账号行（如旧导出文件）直接忽略，不建号也不启用
+        if (override) { userOverrides.delete(e.employeeNo); stats.users.skipped += 1; }
+        const existing = await client.query(
+          `SELECT id, enabled FROM users
+           WHERE role_code = 'EMPLOYEE' AND (employee_id = $1 OR username = $2)
+           ORDER BY CASE WHEN employee_id = $1 THEN 0 ELSE 1 END, id
+           LIMIT 1`,
+          [employeeId, e.employeeNo]
+        );
+        if (existing.rowCount) {
+          if (existing.rows[0].enabled) {
+            await client.query('UPDATE users SET enabled=false, updated_at=NOW() WHERE id=$1', [existing.rows[0].id]);
+            stats.users.disabled += 1;
+          } else {
+            stats.users.unchanged += 1;
+          }
+        }
+      }
     }
     for (const u of userOverrides.values()) {
-      const found = await client.query('SELECT id FROM employees WHERE employee_no=$1', [u.username]);
-      targets.push({ username: u.username, roleCode: u.roleCode, password: u.password ?? defaultPassword, enabled: u.enabled, employeeId: found.rows[0]?.id ?? null });
+      const found = await client.query('SELECT id, enabled, employment_status FROM employees WHERE employee_no=$1', [u.username]);
+      const emp = found.rows[0] ?? null;
+      if (u.roleCode === 'EMPLOYEE' && !(emp && emp.enabled === true && emp.employment_status === 'ACTIVE')) {
+        // 员工角色必须绑定在职且启用的员工；找不到或不满足条件时跳过并计入 skipped
+        stats.users.skipped += 1;
+        continue;
+      }
+      targets.push({
+        username: u.username,
+        roleCode: u.roleCode,
+        password: u.password ?? defaultPassword,
+        enabled: u.enabled,
+        employeeId: u.roleCode === 'EMPLOYEE' ? emp.id : null
+      });
     }
 
     for (const t of targets) {
-      const existing = await client.query('SELECT id,role_code FROM users WHERE username=$1', [t.username]);
+      if (!t.password) throw new AppError('PASSWORD_REQUIRED', `账号「${t.username}」缺少初始密码，请通过 --password 指定或在该行填写初始密码`, 422);
+      const existing = await client.query('SELECT id, role_code, employee_id, enabled FROM users WHERE username=$1', [t.username]);
       if (existing.rowCount) {
         // 已存在的管理类账号（非员工账号）不覆盖，避免误改管理员权限
         if (existing.rows[0].role_code !== 'EMPLOYEE') { stats.users.skipped += 1; continue; }
         const passwordHash = resetPasswords ? await hashOnce(t.password) : null;
+        const cur = existing.rows[0];
+        const same = !passwordHash && cur.role_code === t.roleCode
+          && (cur.employee_id ?? null) === (t.employeeId ?? null)
+          && cur.enabled === t.enabled;
+        if (same) { stats.users.unchanged += 1; continue; }
         if (passwordHash) {
           await client.query('UPDATE users SET role_code=$1,employee_id=$2,enabled=$3,must_change_password=true,password_hash=$4,updated_at=NOW() WHERE id=$5', [t.roleCode, t.employeeId, t.enabled, passwordHash, existing.rows[0].id]);
         } else {
@@ -497,7 +552,7 @@ export async function previewChanges({ employees, children, users }) {
   const result = {
     employees: { insert: 0, update: 0, unchanged: 0, sample: [] },
     children: { insert: 0, update: 0, unchanged: 0, sample: [] },
-    users: { insert: 0, update: 0, unchanged: 0, skipped: 0, sample: [] },
+    users: { insert: 0, update: 0, disabled: 0, unchanged: 0, skipped: 0, sample: [] },
     warnings: []
   };
 
@@ -568,18 +623,63 @@ export async function previewChanges({ employees, children, users }) {
     }
   }
 
+  // 账号预览：与 importMasterData 规则保持一致（只有在职且启用的员工才有账号）
   const usernames = [...new Set([...employees.map(e => e.employeeNo), ...users.map(u => u.username)])];
-  const userRows = usernames.length
-    ? (await query(`SELECT username, role_code, employee_id, enabled FROM users WHERE username = ANY($1::text[])`, [usernames])).rows
+  const boundEmployeeIds = [...new Set(employees.map(e => employeeByNo.get(e.employeeNo)?.id).filter(Boolean))];
+  const userRows = usernames.length || boundEmployeeIds.length
+    ? (await query(
+      `SELECT id, username, role_code, employee_id, enabled FROM users
+       WHERE username = ANY($1::text[]) OR employee_id = ANY($2::bigint[])`,
+      [usernames, boundEmployeeIds]
+    )).rows
     : [];
   const userByName = new Map(userRows.map(r => [r.username, r]));
-  const targets = [
-    ...employees.map(e => ({ username: e.employeeNo, roleCode: 'EMPLOYEE', enabled: e.enabled, employeeNo: e.employeeNo })),
-    ...users.filter(u => !employees.some(e => e.employeeNo === u.username)).map(u => ({ username: u.username, roleCode: u.roleCode, enabled: u.enabled, employeeNo: u.username }))
-  ];
+  const userByEmployeeId = new Map();
+  for (const r of userRows) if (r.role_code === 'EMPLOYEE' && r.employee_id !== null) userByEmployeeId.set(r.employee_id, r);
+
+  const overrideByUsername = new Map(users.map(u => [u.username, u]));
+  const targets = [];
+  // 1) 文件里的员工：在职且启用才需要账号；退休/离职/停用员工已有的 EMPLOYEE 账号将被停用
+  for (const e of employees) {
+    const override = overrideByUsername.get(e.employeeNo);
+    if (isActiveEmployee(e)) {
+      const roleCode = override?.roleCode ?? 'EMPLOYEE';
+      targets.push({ username: e.employeeNo, roleCode, enabled: override?.enabled ?? e.enabled, employeeId: roleCode === 'EMPLOYEE' ? (employeeByNo.get(e.employeeNo)?.id ?? null) : null });
+      if (override) overrideByUsername.delete(e.employeeNo);
+    } else {
+      if (override) {
+        overrideByUsername.delete(e.employeeNo);
+        result.users.skipped += 1;
+        if (override.roleCode !== 'EMPLOYEE') result.warnings.push(`账号「${override.username}」（第 ${override.rowNumber} 行）对应员工为${employmentStatusLabel(e.employmentStatus)}状态，导入时会忽略该账号`);
+      }
+      const empId = employeeByNo.get(e.employeeNo)?.id ?? null;
+      const cur = (empId !== null ? userByEmployeeId.get(empId) : null) ?? userByName.get(e.employeeNo);
+      if (cur && cur.role_code === 'EMPLOYEE') {
+        if (cur.enabled) {
+          result.users.disabled += 1;
+          pushSample(result.users, `~ 停用非在职员工账号 ${cur.username}（${e.name} ${employmentStatusLabel(e.employmentStatus)}）`);
+        } else {
+          result.users.unchanged += 1;
+        }
+      }
+    }
+  }
+  // 2) 仅出现在账号 Sheet、不在员工名单中的行
+  for (const u of overrideByUsername.values()) {
+    if (u.roleCode === 'EMPLOYEE') {
+      const emp = employeeByNo.get(u.username);
+      if (!emp || !isActiveEmployee(emp)) {
+        result.warnings.push(`账号「${u.username}」（第 ${u.rowNumber} 行）对应员工不存在、非在职或已停用，导入时会跳过`);
+        result.users.skipped += 1;
+        continue;
+      }
+      targets.push({ username: u.username, roleCode: 'EMPLOYEE', enabled: u.enabled, employeeId: emp.id });
+    } else {
+      targets.push({ username: u.username, roleCode: u.roleCode, enabled: u.enabled, employeeId: null });
+    }
+  }
   for (const t of targets) {
     const cur = userByName.get(t.username);
-    const targetEmployeeId = employeeByNo.get(t.employeeNo)?.id ?? null;
     if (!cur) {
       result.users.insert += 1;
       pushSample(result.users, `+ 新建账号 ${t.username}（${t.roleCode}，首次登录强制改密）`);
@@ -592,7 +692,7 @@ export async function previewChanges({ employees, children, users }) {
     }
     const diff = [];
     if (cur.role_code !== t.roleCode) diff.push(`角色 ${cur.role_code}→${t.roleCode}`);
-    if ((cur.employee_id ?? null) !== targetEmployeeId) diff.push(`绑定员工 ${cur.employee_id ?? '(空)'}→${targetEmployeeId ?? '(空)'}`);
+    if ((cur.employee_id ?? null) !== (t.employeeId ?? null)) diff.push(`绑定员工 ${cur.employee_id ?? '(空)'}→${t.employeeId ?? '(空)'}`);
     if (cur.enabled !== t.enabled) diff.push(`启用 ${cur.enabled}→${t.enabled}`);
     if (diff.length) {
       result.users.update += 1;

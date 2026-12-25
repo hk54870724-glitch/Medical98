@@ -77,7 +77,8 @@ const HELP = `主数据 Excel 导入工具
 导入规则:
   员工   按“工号”唯一键 upsert（存在则更新姓名/性别/部门/入职离职日期/状态/启用）
   子女   按“员工工号 + 子女姓名 + 出生日期”唯一键 upsert；有“子女报销失效日”时自动置为停用并记录失效日
-  账号   默认给全部导入员工按“用户名=工号”建号（EMPLOYEE 角色，首次登录强制改密）；
+  账号   仅为“在职且启用”的员工按“用户名=工号”建号（EMPLOYEE 角色，首次登录强制改密）；
+         退休/离职/停用员工不建号，其已有员工的 EMPLOYEE 账号会被停用；
          若提供账号 Sheet，可覆盖其中的角色/初始密码/启用状态；
          已存在的非员工账号（ADMIN/HR/FINANCE）一律跳过不改动。
   合并表 单 Sheet 内同时含员工与子女列（一行一名员工，最多一名子女）时自动拆分；
@@ -139,7 +140,7 @@ function printPreview(preview) {
   const line = (label, g) => console.log(`  ${label}：新增 ${g.insert}，更新 ${g.update}，无变化 ${g.unchanged}${g.skipped === undefined ? '' : `，跳过（非员工账号）${g.skipped}`}`);
   line('员工', preview.employees);
   line('子女', preview.children);
-  line('账号', preview.users);
+  console.log(`  账号：新增 ${preview.users.insert}，更新 ${preview.users.update}，停用（非在职员工）${preview.users.disabled ?? 0}，无变化 ${preview.users.unchanged}，跳过 ${preview.users.skipped}`);
   for (const [label, group] of [['员工', preview.employees], ['子女', preview.children], ['账号', preview.users]]) {
     if (!group.sample.length) continue;
     console.log(`  ${label}差异样例：`);
@@ -174,7 +175,7 @@ async function writeTemplate(target) {
     ['列/表', '说明'],
     ['员工 Sheet', '每行一名员工；工号为唯一键，已存在则更新。性别：男/女（或 M/F）。状态：在职/离职/退休（或 ACTIVE/RESIGNED/RETIRED），留空按在职。启用：是/否，留空按是。'],
     ['子女 Sheet', '每行一名子女；工号需对应员工 Sheet 或库中已有员工。同一员工的子女按“姓名+出生日期”判重。“子女报销失效日”填写后该子女自动置为停用并记录失效日；留空则按“启用”列（是/否）判断。'],
-    ['员工账号 Sheet', '可省略。省略时系统按“用户名=工号”为全部导入员工自动建号（EMPLOYEE 角色）。需要创建 HR/FINANCE/ADMIN 账号时在此填写。'],
+    ['员工账号 Sheet', '可省略。省略时系统按“用户名=工号”仅为“状态=在职且启用=是”的员工自动建号（EMPLOYEE 角色）；退休/离职/停用员工不建号，其已有 EMPLOYEE 账号会被停用。需要创建 HR/FINANCE/ADMIN 账号时在此填写。'],
     ['初始密码', '账号 Sheet 的“初始密码”留空时使用命令行 --password 传入的统一初始密码；所有新建账号首次登录必须改密。'],
     ['日期格式', '支持 2026-09-01、2026/9/1、2026.9.1、20260901、2026年9月1日，也支持 Excel 日期单元格。'],
     ['注意', '人员状态为“退休”的员工会按退休人员规则参与报销；离职员工需填写离职日期。'],
@@ -229,8 +230,8 @@ async function main() {
   console.log('\n导入完成：');
   console.log(`  员工：新增 ${stats.employees.inserted}，更新 ${stats.employees.updated}`);
   console.log(`  子女：新增 ${stats.children.inserted}，更新 ${stats.children.updated}`);
-  console.log(`  账号：新增 ${stats.users.inserted}，更新 ${stats.users.updated}，跳过（非员工账号）${stats.users.skipped}`);
-  console.log('  全部新建账号首次登录需修改密码。');
+  console.log(`  账号：新增 ${stats.users.inserted}，更新 ${stats.users.updated}，停用（非在职员工）${stats.users.disabled}，无变化 ${stats.users.unchanged ?? 0}，跳过 ${stats.users.skipped}`);
+  console.log('  全部新建账号首次登录需修改密码；账号仅归属在职且启用的员工，退休/离职员工不会建号（其已有账号会被停用）。');
 }
 
 main()

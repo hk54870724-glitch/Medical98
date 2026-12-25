@@ -78,7 +78,7 @@ export function normalizeEmployeeCategory(value) {
   throw new AppError('INVALID_EMPLOYEE_CATEGORY', '员工属性必须为管理、直接员工或间接员工', 422);
 }
 
-export async function listEmployees({keyword,page=1,pageSize=20}){const params=[];const where=[];if(keyword){params.push(`%${keyword}%`);where.push(`(e.employee_no ILIKE $${params.length} OR e.name ILIKE $${params.length} OR COALESCE(e.department,'') ILIKE $${params.length})`);} const w=where.length?`WHERE ${where.join(' AND ')}`:''; const count=await query(`SELECT COUNT(*)::int total FROM employees e ${w}`,params); params.push(pageSize,(Number(page)-1)*pageSize); const r=await query(`SELECT e.* FROM employees e ${w} ORDER BY e.employee_no LIMIT $${params.length-1} OFFSET $${params.length}`,params);return {items:r.rows,page:Number(page),pageSize:Number(pageSize),total:count.rows[0].total,totalPages:Math.ceil(count.rows[0].total/pageSize)};}
+export async function listEmployees({keyword,page=1,pageSize=20,activeOnly=false}){const params=[];const where=[];if(keyword){params.push(`%${keyword}%`);where.push(`(e.employee_no ILIKE $${params.length} OR e.name ILIKE $${params.length} OR COALESCE(e.department,'') ILIKE $${params.length})`);}if(['true','1',true].includes(activeOnly)){where.push(`e.enabled = true AND e.employment_status = 'ACTIVE'`);} const w=where.length?`WHERE ${where.join(' AND ')}`:''; const count=await query(`SELECT COUNT(*)::int total FROM employees e ${w}`,params); params.push(pageSize,(Number(page)-1)*pageSize); const r=await query(`SELECT e.* FROM employees e ${w} ORDER BY e.employee_no LIMIT $${params.length-1} OFFSET $${params.length}`,params);return {items:r.rows,page:Number(page),pageSize:Number(pageSize),total:count.rows[0].total,totalPages:Math.ceil(count.rows[0].total/pageSize)};}
 export async function createEmployee(user,p){const r=await query(`INSERT INTO employees(employee_no,name,gender,department,employee_category,hire_date,leave_date,employment_status,enabled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,[p.employeeNo,p.name,p.gender,p.department||null,normalizeEmployeeCategory(p.employeeCategory),p.hireDate,p.leaveDate||null,p.employmentStatus||'ACTIVE',p.enabled!==false]);return r.rows[0];}
 export async function updateEmployee(user,id,p){const cur=(await query(`SELECT enabled,employee_category FROM employees WHERE id=$1`,[id])).rows[0];if(!cur)throw new AppError('EMPLOYEE_NOT_FOUND','员工不存在',404);const enabled=p.enabled!==undefined?p.enabled:cur.enabled;const hasCategory=p.employeeCategory!==undefined&&p.employeeCategory!==null&&String(p.employeeCategory).trim()!=='';const category=hasCategory?normalizeEmployeeCategory(p.employeeCategory):cur.employee_category;const r=await query(`UPDATE employees SET employee_no=$1,name=$2,gender=$3,department=$4,employee_category=$5,hire_date=$6,leave_date=$7,employment_status=$8,enabled=$9,updated_at=NOW() WHERE id=$10 RETURNING *`,[p.employeeNo,p.name,p.gender,p.department||null,category,p.hireDate,p.leaveDate||null,p.employmentStatus,enabled,id]);return r.rows[0];}
 export async function deleteEmployee(user,id){return withTransaction(async client=>{const r=await client.query(`UPDATE employees SET enabled=false,employment_status=CASE WHEN employment_status='ACTIVE' THEN 'RESIGNED' ELSE employment_status END,updated_at=NOW() WHERE id=$1 RETURNING *`,[id]);if(!r.rowCount)throw new AppError('EMPLOYEE_NOT_FOUND','员工不存在',404);await client.query(`UPDATE employee_children SET enabled=false,updated_at=NOW() WHERE employee_id=$1 AND enabled=true`,[id]);return r.rows[0];});}
@@ -88,7 +88,51 @@ export async function createChild(employeeId,p){return (await query(`INSERT INTO
 export async function updateChild(id,p){const cur=(await query(`SELECT enabled FROM employee_children WHERE id=$1`,[id])).rows[0];if(!cur)throw new AppError('CHILD_NOT_FOUND','子女不存在',404);const enabled=p.enabled!==undefined?p.enabled:cur.enabled;const r=await query(`UPDATE employee_children SET child_name=$1,gender=$2,birth_date=$3,enabled=$4,disabled_date=CASE WHEN $4 THEN NULL ELSE disabled_date END,updated_at=NOW() WHERE id=$5 RETURNING *`,[p.childName,p.gender||null,p.birthDate||null,enabled,id]);return r.rows[0];}
 export async function deleteChild(id,p={}){const raw=String(p.disabledDate||'').trim();const disabledDate=/^\d{4}-\d{2}-\d{2}$/.test(raw)?raw:null;const r=await query(`UPDATE employee_children SET enabled=false,disabled_date=$2,updated_at=NOW() WHERE id=$1 RETURNING *`,[id,disabledDate]);if(!r.rowCount)throw new AppError('CHILD_NOT_FOUND','子女不存在',404);return r.rows[0];}
 export async function enableChild(id){const r=await query(`UPDATE employee_children SET enabled=true,disabled_date=NULL,updated_at=NOW() WHERE id=$1 RETURNING *`,[id]);if(!r.rowCount)throw new AppError('CHILD_NOT_FOUND','子女不存在',404);return r.rows[0];}
-export async function listUsers(){return (await query(`SELECT id,username,role_code,employee_id,enabled,must_change_password,last_login_at FROM users ORDER BY username`)).rows;}
+const USER_ROLES = ['EMPLOYEE', 'HR', 'FINANCE', 'ADMIN'];
+// 账号列表：支持关键词（用户名/工号/姓名）、角色、账号状态、员工状态筛选与分页；
+// 同时带出绑定员工的工号、姓名与在职状态，便于核对“账号只属于在职员工”。
+export async function listUsers({ keyword, roleCode, enabled, employeeStatus, page = 1, pageSize = 20 } = {}) {
+  const params = [];
+  const where = [];
+  if (keyword !== undefined && keyword !== null && String(keyword).trim()) {
+    params.push(`%${String(keyword).trim()}%`);
+    where.push(`(u.username ILIKE $${params.length} OR COALESCE(e.employee_no,'') ILIKE $${params.length} OR COALESCE(e.name,'') ILIKE $${params.length})`);
+  }
+  if (roleCode !== undefined && roleCode !== null && String(roleCode).trim()) {
+    const role = String(roleCode).trim().toUpperCase();
+    if (!USER_ROLES.includes(role)) throw new AppError('ROLE_INVALID', '请选择有效的用户角色', 422);
+    params.push(role);
+    where.push(`u.role_code = $${params.length}`);
+  }
+  if (enabled !== undefined && enabled !== null && String(enabled).trim() !== '') {
+    const raw = String(enabled).trim().toLowerCase();
+    if (!['true', 'false', '1', '0'].includes(raw)) throw new AppError('ENABLED_FILTER_INVALID', '账号状态筛选值无效', 422);
+    params.push(['true', '1'].includes(raw));
+    where.push(`u.enabled = $${params.length}`);
+  }
+  if (employeeStatus !== undefined && employeeStatus !== null && String(employeeStatus).trim()) {
+    const status = String(employeeStatus).trim().toUpperCase();
+    if (!['ACTIVE', 'RESIGNED', 'RETIRED'].includes(status)) throw new AppError('EMPLOYEE_STATUS_INVALID', '员工状态筛选值无效', 422);
+    params.push(status);
+    where.push(`e.employment_status = $${params.length}`);
+  }
+  const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const count = await query(`SELECT COUNT(*)::int AS total FROM users u LEFT JOIN employees e ON e.id = u.employee_id ${w}`, params);
+  const size = Math.min(Math.max(Number(pageSize) || 20, 1), 200);
+  const current = Math.max(Number(page) || 1, 1);
+  params.push(size, (current - 1) * size);
+  const r = await query(
+    `SELECT u.id, u.username, u.role_code, u.employee_id, u.enabled, u.must_change_password, u.last_login_at,
+            e.employee_no, e.name AS employee_name, e.employment_status, e.enabled AS employee_enabled
+     FROM users u LEFT JOIN employees e ON e.id = u.employee_id
+     ${w}
+     ORDER BY u.username
+     LIMIT $${params.length - 1} OFFSET $${params.length}`,
+    params
+  );
+  const total = count.rows[0].total;
+  return { items: r.rows, page: current, pageSize: size, total, totalPages: Math.ceil(total / size) };
+}
 export async function createUser(user,p){
   const username=String(p.username||'').trim(); const password=String(p.password||''); const roleCode=String(p.roleCode||'').trim();
   if(!username) throw new AppError('USERNAME_REQUIRED','用户名不能为空',422);
@@ -97,18 +141,24 @@ export async function createUser(user,p){
   if(!password) throw new AppError('PASSWORD_REQUIRED','初始密码不能为空',422);
   validatePasswordPolicy(password, { label: '密码' });
   const employeeId=p.employeeId==null||p.employeeId===''?null:Number(p.employeeId);
-  if(roleCode==='EMPLOYEE'){ if(!Number.isInteger(employeeId)||employeeId<=0) throw new AppError('EMPLOYEE_BINDING_REQUIRED','员工角色必须绑定员工主数据，请选择对应员工',422); const er=await query(`SELECT 1 FROM employees WHERE id=$1 AND enabled=true`,[employeeId]); if(!er.rowCount) throw new AppError('EMPLOYEE_BINDING_INVALID','绑定的员工主数据不存在或已停用',422); }
+  if(roleCode==='EMPLOYEE'){ if(!Number.isInteger(employeeId)||employeeId<=0) throw new AppError('EMPLOYEE_BINDING_REQUIRED','员工角色必须绑定员工主数据，请选择对应员工',422); const er=await query(`SELECT 1 FROM employees WHERE id=$1 AND enabled=true AND employment_status='ACTIVE'`,[employeeId]); if(!er.rowCount) throw new AppError('EMPLOYEE_BINDING_INVALID','只能绑定在职且启用状态的员工（退休、离职或已停用员工不能绑定账号）',422); }
   try { const r=await query(`INSERT INTO users(username,password_hash,role_code,employee_id,enabled,must_change_password) VALUES($1,$2,$3,$4,$5,true) RETURNING id,username,role_code,employee_id,enabled,must_change_password`,[username,await hashPassword(password),roleCode,employeeId,p.enabled!==false]);return r.rows[0]; } catch(e){ if(e?.code==='23505') throw new AppError('USERNAME_DUPLICATE',`用户名“${username}”已存在，请更换用户名`,409); throw e; } }
 export async function updateUser(user,id,p){
   const roleCode=String(p.roleCode||'').trim(); const employeeId=p.employeeId==null||p.employeeId===''?null:Number(p.employeeId);
   if(!['EMPLOYEE','HR','FINANCE','ADMIN'].includes(roleCode)) throw new AppError('ROLE_INVALID','请选择有效的用户角色',422);
-  if(roleCode==='EMPLOYEE'){ if(!Number.isInteger(employeeId)||employeeId<=0) throw new AppError('EMPLOYEE_BINDING_REQUIRED','员工角色必须绑定员工主数据，请选择对应员工',422); const er=await query(`SELECT 1 FROM employees WHERE id=$1 AND enabled=true`,[employeeId]); if(!er.rowCount) throw new AppError('EMPLOYEE_BINDING_INVALID','绑定的员工主数据不存在或已停用',422); }
+  if(roleCode==='EMPLOYEE'){ if(!Number.isInteger(employeeId)||employeeId<=0) throw new AppError('EMPLOYEE_BINDING_REQUIRED','员工角色必须绑定员工主数据，请选择对应员工',422); const er=await query(`SELECT 1 FROM employees WHERE id=$1 AND enabled=true AND employment_status='ACTIVE'`,[employeeId]); if(!er.rowCount) throw new AppError('EMPLOYEE_BINDING_INVALID','只能绑定在职且启用状态的员工（退休、离职或已停用员工不能绑定账号）',422); }
   const cur=(await query(`SELECT enabled FROM users WHERE id=$1`,[id])).rows[0];if(!cur)throw new AppError('USER_NOT_FOUND','账号不存在',404);
   const enabled=p.enabled!==undefined?p.enabled:cur.enabled;
   const r=await query(`UPDATE users SET role_code=$1,employee_id=$2,enabled=$3,updated_at=NOW() WHERE id=$4 RETURNING id,username,role_code,employee_id,enabled,must_change_password`,[roleCode,roleCode==='EMPLOYEE'?employeeId:null,enabled,id]);return r.rows[0];
 }
 export async function resetPassword(user,id,p){const password=String(p.password||''); validatePasswordPolicy(password, { label: '密码' }); const hash=await hashPassword(password);const r=await query(`UPDATE users SET password_hash=$1,must_change_password=true,updated_at=NOW() WHERE id=$2 RETURNING id,username,role_code`,[hash,id]);if(!r.rowCount)throw new AppError('USER_NOT_FOUND','账号不存在',404);return r.rows[0];}
-export async function setUserEnabled(user,id,enabled){const r=await query(`UPDATE users SET enabled=$1,updated_at=NOW() WHERE id=$2 RETURNING id,username,role_code,enabled`,[enabled,id]);if(!r.rowCount)throw new AppError('USER_NOT_FOUND','账号不存在',404);return r.rows[0];}
+export async function setUserEnabled(user,id,enabled){
+  const cur=(await query(`SELECT u.role_code, e.enabled AS employee_enabled, e.employment_status FROM users u LEFT JOIN employees e ON e.id=u.employee_id WHERE u.id=$1`,[id])).rows[0];
+  if(!cur) throw new AppError('USER_NOT_FOUND','账号不存在',404);
+  if(enabled && cur.role_code==='EMPLOYEE' && !(cur.employee_enabled===true && cur.employment_status==='ACTIVE')) throw new AppError('EMPLOYEE_INACTIVE','该账号绑定的员工为退休、离职或已停用状态，不能启用账号',422);
+  const r=await query(`UPDATE users SET enabled=$1,updated_at=NOW() WHERE id=$2 RETURNING id,username,role_code,enabled`,[enabled,id]);
+  return r.rows[0];
+}
 export async function getParameters(){const r=await query(`SELECT param_key,param_value,param_type,description FROM system_parameters ORDER BY param_key`); return r.rows;}
 export async function updateParameters(user,p){return withTransaction(async c=>{for(const [key,value] of Object.entries(p)){await c.query(`INSERT INTO system_parameters(param_key,param_value,param_type,description) VALUES($1,$2,'STRING','') ON CONFLICT(param_key) DO UPDATE SET param_value=EXCLUDED.param_value,updated_at=NOW()`,[key,String(value)]);} return (await c.query(`SELECT param_key,param_value,param_type,description FROM system_parameters ORDER BY param_key`)).rows;});}
 

@@ -4,6 +4,7 @@ import ExcelJS from 'exceljs';
 import { excelSerialToYmd, normalizeDateValue, readWorkbook } from '../src/utils/xlsx.js';
 import { assertPasswordPolicy, buildColumnMap, detectSheetKind, parseMasterData } from '../src/services/master-data-import.service.js';
 import { env } from '../src/config/env.js';
+import { isActiveEmployee } from '../src/utils/account.js';
 
 // 在内存里构造一个工作簿，避免测试依赖外部文件
 async function buildWorkbook(sheets) {
@@ -297,4 +298,48 @@ test('扁平花名册：信息一致的多行（多子女）不报错', async ()
   assert.deepEqual(parsed.errors, []);
   assert.equal(parsed.employees.length, 1);
   assert.equal(parsed.children.length, 2);
+});
+
+test('账号 Sheet：用户名重复、初始密码不符合策略会被拦截', async () => {
+  const buffer = await buildWorkbook([
+    EMPLOYEE_SHEET,
+    {
+      name: '员工账号',
+      rows: [
+        ['用户名', '角色', '初始密码', '启用'],
+        ['5000107', 'EMPLOYEE', '123', '是'],
+        ['5000107', 'EMPLOYEE', '', '是']
+      ]
+    }
+  ]);
+  const parsed = parseMasterData(await readWorkbook(buffer));
+  assert.ok(parsed.errors.some(e => e.message.includes('初始密码至少8位')), '弱密码应报错');
+  assert.ok(parsed.errors.some(e => e.message.includes('用户名在文件中重复')), '重复用户名应报错');
+  assert.equal(parsed.users.length, 0);
+});
+
+test('账号 Sheet：对应员工为离职/退休时给出忽略提示，不阻断其它数据', async () => {
+  const buffer = await buildWorkbook([
+    EMPLOYEE_SHEET,
+    {
+      name: '员工账号',
+      rows: [
+        ['用户名', '角色', '初始密码', '启用'],
+        ['5000107', 'EMPLOYEE', '', '是'],
+        ['5000111', 'EMPLOYEE', '', '是']
+      ]
+    }
+  ]);
+  const parsed = parseMasterData(await readWorkbook(buffer));
+  assert.equal(parsed.errors.length, 0);
+  assert.ok(parsed.warnings.some(w => w.includes('5000111') && w.includes('离职') && w.includes('忽略该账号')), '应提示离职员工账号会被忽略');
+});
+
+test('账号归属规则：只有在职且启用的员工才允许有账号', () => {
+  assert.equal(isActiveEmployee({ employmentStatus: 'ACTIVE', enabled: true }), true);
+  assert.equal(isActiveEmployee({ employment_status: 'ACTIVE', enabled: true }), true);
+  assert.equal(isActiveEmployee({ employmentStatus: 'RETIRED', enabled: true }), false);
+  assert.equal(isActiveEmployee({ employmentStatus: 'RESIGNED', enabled: true }), false);
+  assert.equal(isActiveEmployee({ employmentStatus: 'ACTIVE', enabled: false }), false);
+  assert.equal(isActiveEmployee(null), false);
 });

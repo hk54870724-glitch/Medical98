@@ -12,7 +12,7 @@ export const deleteCategory=async(req,res)=>ok(res,await svc.deleteCategory(req.
 export const createType=async(req,res)=>ok(res,await svc.createType(req.currentUser,req.body),'创建成功',201);
 export const updateType=async(req,res)=>ok(res,await svc.updateType(req.currentUser,Number(req.params.id),req.body));
 export const deleteType=async(req,res)=>ok(res,await svc.deleteType(req.currentUser,Number(req.params.id)));
-export const employees=async(req,res)=>ok(res,await svc.listEmployees({keyword:req.query.keyword,page:req.query.page,pageSize:req.query.pageSize}));
+export const employees=async(req,res)=>ok(res,await svc.listEmployees({keyword:req.query.keyword,page:req.query.page,pageSize:req.query.pageSize,activeOnly:req.query.activeOnly}));
 export const createEmployee=async(req,res)=>ok(res,await svc.createEmployee(req.currentUser,req.body),'创建成功',201);
 export const updateEmployee=async(req,res)=>ok(res,await svc.updateEmployee(req.currentUser,Number(req.params.id),req.body));
 export const deleteEmployee=async(req,res)=>ok(res,await svc.deleteEmployee(req.currentUser,Number(req.params.id)));
@@ -23,7 +23,7 @@ export const createChild=async(req,res)=>ok(res,await svc.createChild(Number(req
 export const updateChild=async(req,res)=>ok(res,await svc.updateChild(Number(req.params.id),req.body));
 export const deleteChild=async(req,res)=>ok(res,await svc.deleteChild(Number(req.params.id),req.body));
 export const enableChild=async(req,res)=>ok(res,await svc.enableChild(Number(req.params.id)));
-export const users=async(req,res)=>ok(res,await svc.listUsers());
+export const users=async(req,res)=>ok(res,await svc.listUsers({keyword:req.query.keyword,roleCode:req.query.roleCode,enabled:req.query.enabled,employeeStatus:req.query.employeeStatus,page:req.query.page,pageSize:req.query.pageSize}));
 export const createUser=async(req,res)=>ok(res,await svc.createUser(req.currentUser,req.body),'创建成功',201);
 export const updateUser=async(req,res)=>ok(res,await svc.updateUser(req.currentUser,Number(req.params.id),req.body));
 export const resetPassword=async(req,res)=>ok(res,await svc.resetPassword(req.currentUser,Number(req.params.id),req.body));
