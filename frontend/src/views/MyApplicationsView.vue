@@ -2,12 +2,24 @@
   <MainLayout>
     <div class="page-card">
       <h3>我的报销申请</h3>
-      <a-table :data="rows" :span-method="spanMethod">
+      <a-alert type="info" style="margin-bottom:12px">每页按申请单条数显示（当前页 {{ items.length }} 张申请单 / {{ detailTotal }} 条发票明细），默认全部折叠；点击申请单号前的 ▸ / ▾ 可展开或收起该单的发票明细。单据行金额与下方年度、报销日期小计口径一致。</a-alert>
+      <a-table :data="rows" :pagination="false" row-key="key">
         <template #columns>
-          <a-table-column title="申请单号" data-index="applicationNo"/>
-          <a-table-column title="年度" data-index="yearNo"/>
+          <a-table-column title="申请单号" :width="280">
+            <template #cell="{ record }">
+              <template v-if="record.rowType === 'application'">
+                <a-button type="text" size="mini" @click="toggleExpand(record.applicationId)">{{ record.expanded ? '▾' : '▸' }}</a-button>
+                <span style="margin-left:4px">{{ record.applicationNo }}</span>
+                <a-tag size="small" color="arcoblue" style="margin-left:6px">{{ record.detailCount }} 张</a-tag>
+              </template>
+              <span v-else style="padding-left:28px;color:#86909c">↳ 发票明细</span>
+            </template>
+          </a-table-column>
+          <a-table-column title="年度">
+            <template #cell="{ record }">{{ record.rowType === 'application' ? record.yearNo : '' }}</template>
+          </a-table-column>
           <a-table-column title="报销日期">
-            <template #cell="{ record }">{{ formatDate(record.applyDate) }}</template>
+            <template #cell="{ record }">{{ record.rowType === 'application' ? formatDate(record.applyDate) : '' }}</template>
           </a-table-column>
           <a-table-column title="发票姓名" data-index="invoiceName"/>
           <a-table-column title="发票号码" data-index="invoiceNo"/>
@@ -26,60 +38,45 @@
         <div style="font-weight:600;margin-bottom:6px">按年度小计</div>
         <div v-for="t in yearTotals" :key="t.yearNo" style="margin-bottom:4px">{{ t.yearNo }}年度：共 {{ t.count }} 单，小计 ￥{{ t.amount.toFixed(2) }}</div>
       </div>
+      <div v-if="dateTotals.length" style="margin-top:12px;padding:12px 16px;background:#f7f8fa;border-radius:4px;font-size:13px">
+        <div style="font-weight:600;margin-bottom:6px">按报销日期小计</div>
+        <div v-for="t in dateTotals" :key="t.applyDate" style="margin-bottom:4px">{{ formatDate(t.applyDate) }}：共 {{ t.count }} 单，小计 ￥{{ t.amount.toFixed(2) }}</div>
+      </div>
     </div>
   </MainLayout>
 </template>
 <script setup>
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import MainLayout from '../layouts/MainLayout.vue';
 import { getMyApplications } from '../api/reimbursement';
 import { formatDate } from '../utils/date';
+import { buildApplicationRows, toggleExpandedId } from '../utils/applicationRows';
 
+const items = ref([]);
 const rows = ref([]);
+const expandedIds = ref(new Set());
 const yearTotals = ref([]);
+const dateTotals = ref([]);
 const page = ref(1);
 const pageSize = ref(20);
 const total = ref(0);
+const detailTotal = computed(() => items.value.reduce((s, it) => s + (it.details?.length || 0), 0));
 
 const statusText = (s) => ['待审批', '已通过', '已驳回'][s] ?? '-';
 
-// 申请单号、年度、报销日期三列按明细行数合并
-const spanMethod = ({ rowIndex, columnIndex }) => {
-  const row = rows.value[rowIndex];
-  if (!row) return { rowspan: 1, colspan: 1 };
-  if (columnIndex <= 2) {
-    if (row.isFirst) return { rowspan: row.groupRowSpan, colspan: 1 };
-    return { rowspan: 0, colspan: 0 };
-  }
-  return { rowspan: 1, colspan: 1 };
-};
+// 按申请单折叠展示：默认折叠，折叠态每页正好显示 pageSize 行（每行一张申请单）；
+// 展开时在单据行下方插入该单的发票明细行，避免整单明细跨页撕裂。
+const buildRows = () => { rows.value = buildApplicationRows(items.value, expandedIds.value); };
+const toggleExpand = (id) => { expandedIds.value = toggleExpandedId(expandedIds.value, id); buildRows(); };
 
-// 服务端分页：按申请单分页，翻页需重新请求对应页数据（yearTotals 由后端按全量返回，不受分页影响）
+// 服务端按申请单分页；yearTotals / dateTotals 由后端按全量返回，不受分页影响
 const load = async () => {
   const r = await getMyApplications({ page: page.value, pageSize: pageSize.value });
-  const items = r.data.items || [];
+  items.value = r.data.items || [];
   yearTotals.value = r.data.yearTotals || [];
-  total.value = r.data.total ?? items.length;
-  const arr = [];
-  for (const it of items) {
-    const details = it.details && it.details.length ? it.details : [{}];
-    details.forEach((d, i) => {
-      arr.push({
-        applicationNo: it.applicationNo,
-        yearNo: it.yearNo,
-        applyDate: it.applyDate,
-        groupRowSpan: details.length,
-        isFirst: i === 0,
-        invoiceName: d.invoiceName ?? '-',
-        invoiceNo: d.invoiceNo ?? '-',
-        totalAmount: d.totalAmount ?? '-',
-        selfPaid: d.selfPaid ?? '-',
-        reimbursementAmount: d.reimbursementAmount ?? '-',
-        status: d.status ?? ''
-      });
-    });
-  }
-  rows.value = arr;
+  dateTotals.value = r.data.dateTotals || [];
+  total.value = r.data.total ?? items.value.length;
+  buildRows();
 };
 const onPageChange = (p) => { page.value = p; load(); };
 const onPageSizeChange = (s) => { pageSize.value = s; page.value = 1; load(); };

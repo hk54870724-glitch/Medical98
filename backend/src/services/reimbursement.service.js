@@ -299,6 +299,13 @@ export async function getMyApplications(user, { yearId, status, page=1, pageSize
       SELECT ry.year_no, COUNT(*)::int AS count, COALESCE(SUM(ra.total_reimburse_amount),0)::numeric(14,2) AS amount
       FROM reimbursement_applications ra JOIN reimbursement_years ry ON ry.id=ra.year_id
       WHERE ra.employee_id = $1 GROUP BY ry.year_no ORDER BY ry.year_no`, [user.id]);
+    // 按报销日期小计（全量，不受分页影响）
+    const dateTotals = await client.query(`
+      SELECT to_char(ra.apply_date,'YYYY-MM-DD') AS apply_date,
+             COUNT(*)::int AS count,
+             COALESCE(SUM(ra.total_reimburse_amount),0)::numeric(14,2) AS amount
+      FROM reimbursement_applications ra
+      WHERE ra.employee_id = $1 GROUP BY ra.apply_date ORDER BY ra.apply_date DESC`, [user.id]);
     const items = rows.rows.map(r => ({
       id: r.id,
       applicationNo: r.application_no,
@@ -335,7 +342,15 @@ export async function getMyApplications(user, { yearId, status, page=1, pageSize
       }
       for (const item of items) item.details = byApp.get(item.id) ?? [];
     }
-    return { items, page: Number(page), pageSize: Number(pageSize), total: count.rows[0].total, totalPages: Math.ceil(count.rows[0].total / Number(pageSize)), yearTotals: totals.rows.map(r => ({ yearNo: r.year_no, count: r.count, amount: Number(r.amount) })) };
+    return {
+      items,
+      page: Number(page),
+      pageSize: Number(pageSize),
+      total: count.rows[0].total,
+      totalPages: Math.ceil(count.rows[0].total / Number(pageSize)),
+      yearTotals: totals.rows.map(r => ({ yearNo: r.year_no, count: r.count, amount: Number(r.amount) })),
+      dateTotals: dateTotals.rows.map(r => ({ applyDate: r.apply_date, count: r.count, amount: Number(r.amount) }))
+    };
   });
 }
 

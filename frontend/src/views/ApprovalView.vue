@@ -1,44 +1,54 @@
 <template>
   <MainLayout>
-    <div class="page-card">
-      <div class="toolbar filter-bar">
-        <a-select v-model="filters.yearId" placeholder="报销年度" allow-clear style="width:140px">
-          <a-option v-for="y in years" :key="y.id" :value="y.id">{{ y.yearNo }}年度</a-option>
-        </a-select>
-        <a-date-picker v-model="filters.applyDate" value-format="YYYY-MM-DD" placeholder="报销日期" allow-clear style="width:150px" />
-        <a-input v-model="filters.employeeKeyword" allow-clear placeholder="员工工号或姓名（模糊）" style="width:200px" @keydown.enter.prevent="search" />
-        <a-button type="primary" :loading="loading" @click="search">查询</a-button>
-        <a-button @click="resetFilters">重置</a-button>
-      </div>
-      <div class="toolbar">
-        <a-button @click="load">刷新</a-button>
-        <a-button @click="expandAll">展开全部</a-button>
-        <a-button @click="collapseAll">收起全部</a-button>
-        <a-divider direction="vertical" />
-        <a-button @click="toggleAll">{{ allSelected ? '取消全选' : '全选' }}</a-button>
-        <a-button type="primary" :disabled="!selectedKeys.length" @click="selectedBatch('approve')">批量通过（已选 {{ selectedKeys.length }} 条）</a-button>
-        <a-button status="danger" :disabled="!selectedKeys.length" @click="selectedBatch('reject')">批量驳回（已选 {{ selectedKeys.length }} 条）</a-button>
-      </div>
-      <div class="amount-summary">
-        <span>筛选结果 <b>{{ summary.total }}</b> 条</span>
-        <span>发票总额 <b>￥{{ money(summary.invoiceAmount) }}</b></span>
-        <span>个人自付合计 <b>￥{{ money(summary.selfPaid) }}</b></span>
-        <span>报销金额合计 <b>￥{{ money(summary.reimbursementAmount) }}</b></span>
-        <span class="sep">|</span>
-        <span>已选 <b>{{ selectedKeys.length }}</b> 条</span>
-        <span>已选发票总额 <b>￥{{ money(selectedInvoice) }}</b></span>
-        <span>已选个人自付 <b>￥{{ money(selectedSelfPaid) }}</b></span>
-        <span>已选报销金额 <b>￥{{ money(selectedReimbursement) }}</b></span>
-      </div>
-      <a-alert v-if="truncated" type="warning" style="margin-bottom:12px">
+    <div class="page-card approval-page">
+      <header class="approval-header">
+        <div>
+          <h2 class="approval-title">待审批清单</h2>
+          <div class="approval-subtitle">按年度 → 报销日期 → 员工 → 申请单 → 发票明细组织，员工层默认折叠</div>
+        </div>
+        <a-button type="text" :loading="loading" @click="load">刷新</a-button>
+      </header>
+
+      <!-- ① 筛选条件 -->
+      <section class="approval-section filter-section">
+        <div class="section-label">筛选条件</div>
+        <div class="filter-row">
+          <a-select v-model="filters.yearId" placeholder="报销年度" allow-clear style="width:150px">
+            <a-option v-for="y in years" :key="y.id" :value="y.id">{{ y.yearNo }}年度</a-option>
+          </a-select>
+          <a-date-picker v-model="filters.applyDate" value-format="YYYY-MM-DD" placeholder="报销日期" allow-clear style="width:150px" />
+          <a-input v-model="filters.employeeKeyword" allow-clear placeholder="员工工号或姓名（模糊）" style="width:220px" @keydown.enter.prevent="search" />
+          <div class="filter-actions">
+            <a-button @click="resetFilters">重置</a-button>
+            <a-button type="primary" :loading="loading" @click="search">查询</a-button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ② 筛选结果汇总 -->
+      <section class="approval-section summary-section">
+        <div class="summary-item"><span class="summary-label">筛选结果</span><span class="summary-value">{{ summary.total }} <small>条</small></span></div>
+        <div class="summary-item"><span class="summary-label">发票总额</span><span class="summary-value">￥{{ money(summary.invoiceAmount) }}</span></div>
+        <div class="summary-item"><span class="summary-label">个人自付合计</span><span class="summary-value">￥{{ money(summary.selfPaid) }}</span></div>
+        <div class="summary-item"><span class="summary-label">报销金额合计</span><span class="summary-value">￥{{ money(summary.reimbursementAmount) }}</span></div>
+      </section>
+      <a-alert v-if="truncated" type="warning">
         当前筛选条件下待审批明细共 {{ summary.total }} 条，超过单次展示上限 {{ maxDetails }} 条，清单仅显示前 {{ maxDetails }} 条；上方汇总仍按全部筛选结果统计，请设置报销年度、报销日期或员工条件缩小范围后查看与批量处理。
       </a-alert>
+
+      <!-- ③ 视图辅助 -->
+      <div class="view-bar">
+        <span class="section-label">清单视图</span>
+        <a-button size="small" type="text" @click="expandAll">展开全部</a-button>
+        <a-button size="small" type="text" @click="collapseAll">收起全部</a-button>
+      </div>
+
+      <!-- ④ 待审批清单（树状结构与列顺序不变） -->
       <a-table
         :data="tree"
         row-key="key"
         :pagination="false"
         :loading="loading"
-        :bordered="true"
         :expanded-keys="expandedKeys"
         :scroll="{ x: 1680 }"
         @expanded-change="onExpandedChange"
@@ -123,6 +133,21 @@
           </a-table-column>
         </template>
       </a-table>
+
+      <!-- ⑤ 勾选后浮现的批量操作栏 -->
+      <div v-if="selectedKeys.length" class="selection-bar">
+        <div class="selection-summary">
+          <span>已选 <b>{{ selectedKeys.length }}</b> 条</span>
+          <span>发票总额 <b>￥{{ money(selectedInvoice) }}</b></span>
+          <span>个人自付 <b>￥{{ money(selectedSelfPaid) }}</b></span>
+          <span>报销金额 <b>￥{{ money(selectedReimbursement) }}</b></span>
+        </div>
+        <div class="selection-actions">
+          <a-button size="small" @click="toggleAll">{{ allSelected ? '取消全选' : '全选' }}</a-button>
+          <a-button size="small" type="primary" @click="selectedBatch('approve')">批量通过</a-button>
+          <a-button size="small" status="danger" @click="selectedBatch('reject')">批量驳回</a-button>
+        </div>
+      </div>
     </div>
 
     <a-modal
@@ -336,21 +361,34 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.filter-bar { margin-bottom: 12px; }
-.amount-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  align-items: center;
-  margin-bottom: 12px;
-  padding: 8px 12px;
-  background: #f7f8fa;
-  border-radius: 4px;
-  font-size: 13px;
-  color: #4e5969;
+.approval-page { display: flex; flex-direction: column; gap: 16px; }
+.approval-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.approval-title { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.02em; color: #1d2129; }
+.approval-subtitle { margin-top: 4px; font-size: 13px; color: #86909c; }
+.approval-section { padding: 14px 16px; background: #f7f8fa; border-radius: 12px; }
+.section-label { font-size: 12px; font-weight: 600; color: #86909c; letter-spacing: 0.02em; margin-bottom: 10px; }
+.filter-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.filter-actions { margin-left: auto; display: flex; gap: 8px; }
+.summary-section { display: flex; gap: 32px; flex-wrap: wrap; align-items: baseline; }
+.summary-item { display: flex; flex-direction: column; gap: 2px; }
+.summary-label { font-size: 12px; color: #86909c; }
+.summary-value { font-size: 18px; font-weight: 600; color: #1d2129; font-variant-numeric: tabular-nums; }
+.summary-value small { font-size: 12px; font-weight: 400; color: #86909c; }
+.view-bar { display: flex; gap: 8px; align-items: center; }
+.view-bar .section-label { margin-bottom: 0; margin-right: 4px; }
+.selection-bar {
+  position: sticky; bottom: 16px; z-index: 10;
+  display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 12px 16px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  border: 1px solid #e5e6eb;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
 }
-.amount-summary b { color: #1d2129; }
-.amount-summary .sep { color: #c9cdd4; }
+.selection-summary { display: flex; gap: 20px; flex-wrap: wrap; font-size: 13px; color: #4e5969; }
+.selection-summary b { color: #1d2129; font-variant-numeric: tabular-nums; }
+.selection-actions { display: flex; gap: 8px; }
 .group-label { font-weight: 600; color: #1d2129; }
 .level-amount { font-weight: 600; color: #1d2129; }
 </style>
