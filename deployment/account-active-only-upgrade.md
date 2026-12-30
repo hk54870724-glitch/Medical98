@@ -1,71 +1,57 @@
-# 账号管理查询、仅在职员工账号与账号导入修复 —— 升级说明
+# 账号启用状态与员工在职状态规则 —— 现状说明
 
-本次变更解决三个问题：
+> **历史沿革**：本文件早期版本描述“只有在职员工才能创建/绑定账号，退休/离职不建号”。该规则已被统一账户模型（迁移 `004_unify_accounts_employee.sql`）取代：**所有人员（在职/离职/退休/停用）均保留一条 `accounts` 记录**。以下为最新代码的实际行为。
 
-1. 管理端「账号管理」页面缺少查询条件；
-2. 账号中混入了退休/离职员工（账号应只归属在职员工）；
-3. 程序自带的主数据 Excel 导入（员工账号 Sheet / 自动建号）存在多处缺陷。
+## 一、当前规则
 
-## 一、账号管理页面增强（前端 + 后端）
+### 1. 账号记录一律保留
 
-- 后端 `GET /api/v1/admin/users` 支持查询参数并分页：
-  - `keyword`：用户名 / 工号 / 姓名模糊匹配；
-  - `roleCode`：EMPLOYEE / HR / FINANCE / ADMIN；
-  - `enabled`：true / false（账号状态）；
-  - `employeeStatus`：ACTIVE / RESIGNED / RETIRED（员工状态）；
-  - `page` / `pageSize`（默认 1 / 20，最大 200）。
-  返回 `{ items, page, pageSize, total, totalPages }`，每条记录附带 `employee_no / employee_name / employment_status / employee_enabled`。
-- 前端「账号管理」新增查询栏：关键词输入框（回车即查）、角色、账号状态、员工状态、查询/重置按钮；表格改为服务端分页，并显示“员工状态”“最近登录”列。
-- 「绑定员工」下拉仅加载在职且启用的员工（`GET /admin/employees?activeOnly=true`）。
+- `accounts` 中每人一条记录，`employment_status` 为 `ACTIVE`（在职）/ `RESIGNED`（离职）/ `RETIRED`（退休）。
+- 停用账号只置 `enabled=false`，不删除记录；停用后不可登录（登录校验 `enabled`，已登录会话在下次请求时被清除）。
+- 登录只校验 `enabled=true` 与密码，不额外限制 `employment_status`。
 
-## 二、账号仅归属在职员工（前后端 + 导入导出）
+### 2. 启用/停用与员工状态联动
 
-- 员工绑定校验（新增账号、修改账号、启用账号）统一要求：`employment_status = 'ACTIVE' AND enabled = true`；退休、离职、已停用员工会返回 422 与明确中文提示。
-- 主数据 Excel 导入：
-  - 只为“在职且启用”的员工自动建号；
-  - 退休/离职/停用员工不建号；其已有的 `EMPLOYEE` 账号会被停用（不删除）；
-  - 「员工账号」Sheet 中对应非在职员工的行会被忽略并给出提示；
-  - 导入预览与结果统计新增“停用（非在职员工）/无变化”，与实际写库一致。
-- 主数据导出（Excel）：「员工账号」Sheet 只导出管理类账号与在职且启用员工的 `EMPLOYEE` 账号，排除非在职员工账号，保证导出文件再导入一致。
+- 停用账号（`PUT /admin/accounts/:id` 传 `enabled=false` 或 `POST /admin/accounts/:id/disable`）：
+  - `ACTIVE → RESIGNED`；`RETIRED` 保持不变；
+  - 该账号下启用中的子女同步停用：`enabled=false`，`disabled_date = COALESCE(disabled_date, CURRENT_DATE)`。
+- 重新启用账号（`POST /admin/accounts/:id/enable`）：
+  - `RESIGNED → ACTIVE`；`RETIRED` 保持退休；
+  - **子女不自动恢复**，需在子女管理中单独启用。
 
-## 三、账号信息导入（主数据 Excel 导入）已修复的 bug
+### 3. 新增/编辑账号的字段校验
 
-| 问题 | 修复 |
-|---|---|
-| 自动建号未判断在职状态，退休/离职员工也会被建号 | 只对 `ACTIVE` 且 `enabled` 员工建号；非在职员工已有账号自动停用 |
-| 预览未考虑「员工账号」Sheet 的角色/启用覆盖，且与实际写库口径不一致 | 预览与写库共用同一套“在职员工账号目标”规则，预览显示停用项 |
-| 账号 Sheet 同一用户名重复出现时后行静默覆盖前行 | 解析阶段报错“用户名在文件中重复”并拦截 |
-| 账号 Sheet 每行单独填写的初始密码未校验密码策略 | 解析阶段按统一密码策略校验并报错（默认 ≥8 位，可选强密） |
-| 仅出现在账号 Sheet 的 EMPLOYEE 行可绑定非在职/不存在员工，或生成 `employee_id` 为空的员工账号 | 写库前回查员工必须存在且在职启用，否则跳过并计数；预览给出警告 |
-| 员工转为退休/离职后已有账号不会停用 | 导入员工 Sheet 时自动停用其已有 `EMPLOYEE` 账号 |
-| 导入结果统计“更新”包含无变化账号，与预览不一致 | 仅在角色/绑定/启用发生变化（或重置密码）时计为更新，其余计为无变化 |
+- 必填：工号（≤ 50 位）、姓名、性别（M/F）、入职日期；离职日期若填写则不得早于入职日期。
+- 员工属性：`MANAGEMENT` / `DIRECT` / `INDIRECT`（亦接受中文 管理/直接员工/间接员工），默认 `DIRECT`。
+- 角色：`EMPLOYEE` / `HR` / `FINANCE` / `ADMIN`，默认 `EMPLOYEE`。
+- 用户名：默认取工号；须匹配 `^[A-Za-z0-9_.-]{2,50}$`。
+- 员工状态：`ACTIVE` / `RESIGNED` / `RETIRED`，默认 `ACTIVE`。
+- 新建账号必须提供符合密码策略的初始密码，且 `must_change_password=true`。
 
-## 四、历史数据清理（已在库中的退休/离职员工账号）
+### 4. 查询与筛选
 
-脚本目录：`account_batch/`（连接目标库后按顺序执行，建议先备份数据库）：
+`GET /api/v1/admin/accounts` 支持：`keyword`（工号/姓名/用户名/部门模糊匹配）、`roleCode`、`enabled`、`employmentStatus`、`activeOnly=true`（仅 `enabled=true AND employment_status='ACTIVE'`）、`page`、`pageSize`（1～200，默认 20）。
 
-1. `01_accounts_precheck.sql`：只读预检，第 10/10.1 段列出不符合“只在职员工”的账号数量与样例；
-2. `04_accounts_cleanup_inactive.sql`：单事务清理——从未被审批记录引用的非在职员工账号直接删除；已被 `approval_records` 引用而无法删除的仅停用（保留审计关联）；管理类账号不受影响；带断言；
-3. `03_accounts_postcheck.sql`：复核 `missing_accounts = 0`、`inactive_enabled_accounts = 0`；
-4. 如需撤销清理：`94_accounts_cleanup_inactive_rollback.sql`。
+### 5. 申请端只允许启用员工
 
-`02_accounts_apply.sql` 也已同步更新为“仅在职且启用员工建号”，并会自动停用非在职员工的已有账号，可安全重复执行。
+- 代他人申请的员工检索（`/reimbursements/employees/search`、`/employees/lookup`）只返回 `enabled=true` 的账号。
+- 提交申请时目标员工 `enabled=false` 返回 `EMPLOYEE_DISABLED`。
 
-## 五、部署步骤
+### 6. 两种导入的差异
 
-1. 备份数据库。
-2. 覆盖服务器 `C:\Apps\Medical` 的 `backend` / `frontend` 源码（无新增依赖、无 DDL 变更）。
-3. 前端构建或直接用包内 `frontend/dist` 替换静态站点目录（`cd C:\Apps\Medical\frontend && npm run build`）。
-4. 重启后端服务。
-5. 执行历史账号清理：`account_batch/01_accounts_precheck.sql` → `04_accounts_cleanup_inactive.sql` → `03_accounts_postcheck.sql`（Navicat 整段执行即可，脚本会自动识别业务表所在 schema）。
-6. 验证：
-   - 「账号管理」按员工状态=退休/离职筛选应为 0 条（清理后）；
-   - 新增账号时绑定员工下拉不再出现退休/离职员工；
-   - 用旧导出文件 dry-run 导入，预览中非在职员工账号显示“~ 停用非在职员工账号 …”且不新建。
+- **CSV 导入**（`POST /api/v1/admin/accounts/import` 或兼容路径 `/admin/employees/import`）：按工号 upsert；已有工号更新员工资料并置 `enabled=true`；新工号自动建号（用户名 = 工号、角色 `EMPLOYEE`、初始密码 `DEFAULT_EMPLOYEE_PASSWORD`、强制改密）。CSV 不含“启用/角色/用户名”列，不改变已有账号的角色与密码。
+- **主数据 Excel 导入**（`npm run import:master`）：按“员工账号”Sheet 的“启用 / 角色 / 用户名 / 初始密码”列写入，支持任意在职状态与角色，是完整的主数据迁移通道。
 
-## 六、验证记录
+## 二、实现位置
 
-后端测试 69/69 通过；前端测试 26/26 通过、`vite build` 成功。使用临时 PostgreSQL 17（已停止清理）验证：
-- 接口：`/admin/users` 各筛选/分页/非法参数 422、`/admin/employees?activeOnly=true`、绑定退休/停用员工 422、启用退休员工账号 422；
-- 导入：导出过滤非在职账号；dry-run 与 apply 计数一致（新增 1、停用 1、无变化 2、跳过 1）；弱密码/重复用户名被拦截；
-- SQL：public 与 `medical` 非 public schema 下 01/02/03/04/94/90 全部通过，04 清理（删除未引用账号、停用被引用账号）、幂等重跑、94 回滚恢复均符合预期。
+- `backend/src/services/admin.service.js`：`listAccounts`、`createAccount`、`updateAccount`、`disableAccount`、`enableAccount`、`importEmployeesFromCsv`
+- `backend/src/controllers/auth.controller.js`：`login`（校验 `enabled`）
+- `backend/src/middleware/auth.js`：`loadCurrentUser`（停用即清除会话）
+- `backend/src/services/reimbursement.service.js`：`searchEmployeeList`、`getEmployeeLookup`、`createApplication`
+
+## 三、验证步骤
+
+1. 管理端新增一个在职员工账号并登录成功；将其停用后立即无法登录，员工状态显示离职，其子女被停用并带停用日期。
+2. 重新启用该账号：员工状态恢复在职，子女仍为停用状态。
+3. 账号列表按“账号状态=停用”“员工状态=离职”分别筛选，结果符合预期。
+4. HR 在申请页检索员工时，只能检索到启用状态的员工。

@@ -1,51 +1,38 @@
-# 票据文件存储目录修正为「主目录/files」上线说明
+# 票据文件存储目录规则 —— 现状说明
 
-## 现象与根因
+> 本文由最新代码重新生成。核心：票据统一存到 `<存储根目录>/<本地日期 YYYYMMDD>/<sha256>.<ext>`，默认存储根目录为 `<项目主目录>/files`。
 
-扫描枪扫描二维码发票时，后端会把下载到的票据文件保存到磁盘。原逻辑：
+## 一、规则（`backend/src/utils/storage.js`）
 
-```js
-const day = new Date().toISOString().slice(0,10).replaceAll('-','');   // UTC 日期
-const full = path.resolve(env.FILE_STORAGE_ROOT, day, `${hash}.${ext}`);
-```
+| 函数 | 规则 |
+|---|---|
+| `resolveStorageRoot(raw = process.env.FILE_STORAGE_ROOT)` | 未配置、空值、`.`、`./`，或绝对路径恰好等于项目主目录 → `<项目主目录>/files`；相对路径（如 `files`、`data/invoices`）→ 相对**项目主目录**解析（不受 Node 启动目录 cwd 影响）；其他绝对路径（如 `D:/MedicalReimbursement`）按原样使用 |
+| `resolveStoredPath(relativePath, root)` | 拼接绝对路径并拒绝越界（`..` 穿越、绝对路径注入）；非法时抛错 |
+| `localDateStamp(date)` | 按服务器本地时区生成 `YYYYMMDD`（避免 UTC 跨日：东八区 0～8 点不会归到前一天） |
 
-当 `backend/.env` 的 `FILE_STORAGE_ROOT` 配成 `.` / 项目主目录（或未配置好）时，日期目录
-（如 `20261225`）就生成在项目主目录/启动目录下；且日期取 UTC，东八区 0~8 点还会归到前一天。
+`BACKEND_ROOT` = `<主目录>/backend`；`PROJECT_ROOT` = `<主目录>`；`DEFAULT_STORAGE_ROOT` = `<主目录>/files`。
 
-## 修改内容（仅后端）
+## 二、文件保存流程（`src/services/parser.service.js` → `saveUploadedFile`）
 
-- 新增 `backend/src/utils/storage.js`，统一解析存储根目录：
-  - 未配置 / 空 / `.` / `./` / 绝对路径恰好等于项目主目录 → **`<项目主目录>/files`**；
-  - 相对路径（如 `files`、`data/invoices`）→ 相对**项目主目录**解析，不再受 Node 启动时的 cwd 影响；
-  - 其他绝对路径（如 `D:/MedicalReimbursement`）→ 原样使用；
-  - 路径拼接带越界（`..`）校验。
-- 文件日期子目录改用服务器**本地日期** `YYYYMMDD`（`localDateStamp()`）；
-- `backend/src/services/parser.service.js` 保存上传/下载票据改用上述工具，最终路径为：
-  `<存储根目录>/<本地日期>/<sha256>.<ext>`；
-- `backend/src/config/env.js`：`FILE_STORAGE_ROOT` 不再是必填项，默认 `files`；
-- `backend/.env.example`：示例改为 `FILE_STORAGE_ROOT=files` 并补充说明；
-- `.gitignore` 增加 `files/`，避免票据文件被提交。
+1. 类型校验：只允许 `application/pdf`、`image/jpeg`、`image/png`、`image/webp`、`application/octet-stream`，或扩展名为 `.ofd`；否则 `FILE_TYPE_NOT_ALLOWED`。
+2. 大小校验：`file.size > MAX_UPLOAD_MB * 1024 * 1024` 拒绝（`FILE_TOO_LARGE`）。
+3. 命名：取文件 SHA-256 作为文件名，扩展名沿用原文件（无扩展名用 `bin`）。
+4. 落盘：`<存储根目录>/<localDateStamp>/<sha256>.<ext>`，目录不存在时递归创建；使用 `flag: 'wx'`，已存在则视为幂等成功（同一文件重复保存不产生重复文件）。
+5. 返回：`{ relativePath, storageName, sha256, size, type, originalName }`（相对路径使用当前系统分隔符）。
 
-## 部署步骤（服务器 `C:\Apps\Medical`）
+## 三、配置
 
-1. 用更新包覆盖 `backend`（无新增依赖、无数据库变更、前端无改动）。
-2. 检查 `C:\Apps\Medical\backend\.env` 中的 `FILE_STORAGE_ROOT`：
-   - 如果原来是 `.`、`./`，或写的是 `C:\Apps\Medical`（主目录绝对路径）：**无需修改**，新代码会自动落到 `C:\Apps\Medical\files`；
-   - 如果写的是其他绝对路径（如 `D:\MedicalReimbursement`）：文件会继续存到那里；想统一到主目录下，请改成 `FILE_STORAGE_ROOT=files`（或删除该行使用默认值）。
-3. 把已生成的日期目录移入 `files`（PowerShell，先查看再移动）：
+- `backend/.env`：`FILE_STORAGE_ROOT=files`（默认值；`.env.example` 已给出）。
+- `.gitignore` 已忽略 `files/`，避免票据文件被提交。
+- 远程下载同样受 `MAX_UPLOAD_MB` 限制（`downloadRemote` 按流累计字节数校验）。
 
-```powershell
-cd C:\Apps\Medical
-New-Item -ItemType Directory -Force -Path .\files | Out-Null
-Get-ChildItem -Directory | Where-Object { $_.Name -match '^\d{8}$' } | Select-Object Name
-# 把下面 20261225 换成上一步实际列出的目录名（存在多个则逐个移动）
-Move-Item -Path .\20261225 -Destination .\files\
-```
+## 四、测试
 
-4. 重启后端服务（Windows 服务 / pm2 / 命令行）。
+`backend/tests/storage.test.js`：存储根目录基准、相对/绝对路径解析、`.` 与主目录归一、越界路径拒绝、本地日期戳。
 
-## 验证
+## 五、部署与验证
 
-1. 打开「报销申请」，用扫描枪扫描一张二维码发票（或上传票据文件）。
-2. 确认新文件位于 `C:\Apps\Medical\files\<当天YYYYMMDD>\<sha256>.pdf` 之类的路径；
-3. 确认 `C:\Apps\Medical`（以及启动目录）下**不再**新增日期命名的文件夹。
+1. 确认运行 Node 的 Windows 账户对 `<存储根目录>` 有读写权限。
+2. 上传或扫描一张票据，确认文件生成在 `<存储根目录>/<当天 YYYYMMDD>/<sha256>.<ext>`。
+3. 确认 `<项目主目录>` 根下不再生成日期命名的目录。
+4. 若历史版本曾在主目录生成 `YYYYMMDD` 目录，可手动移入 `files` 下。

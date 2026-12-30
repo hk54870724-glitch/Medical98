@@ -1,56 +1,43 @@
-# 密码策略可配置（默认 8 位非强密）—— 已部署环境更新说明
+# 密码策略（可配置，默认 8 位非强密）—— 现状说明
 
-> 适用项目：Medical98 企业医药费报销系统（Node.js + Express + PostgreSQL / Vue3 + Vite）
-> 本次改动：密码强度改为可选项，默认只校验最小长度 8 位（不要求大小写/数字组合）；统一账号管理、重置密码、首次改密、主数据/账号批量导入的前后端校验。
-> 数据库：**无需任何 DDL / 数据变更**。
+> 本文由最新代码重新生成。密码强度为可选项：默认只校验最小长度 8 位，不要求大小写字母或数字组合；可通过后端环境变量开启强密码。
 
-## 一、配置项（后端 `.env`）
+## 一、配置项（`backend/.env`）
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
-| `PASSWORD_MIN_LENGTH` | `8` | 密码最小长度（1~72） |
-| `PASSWORD_REQUIRE_COMPLEXITY` | `false` | `false`：仅校验最小长度（非强密，默认）；`true`：额外要求同时包含大写字母、小写字母和数字 |
+| `PASSWORD_MIN_LENGTH` | `8` | 密码最小长度，范围 1～72 |
+| `PASSWORD_REQUIRE_COMPLEXITY` | `false` | `false`：仅校验最小长度；`true`：额外要求同时包含大写字母、小写字母和数字 |
 
-修改 `.env` 后重启后端即可生效，无需重新构建前端。
-前端通过公开接口 `GET /api/v1/auth/password-policy` 动态读取当前策略并显示对应提示、做同等校验。
+修改 `.env` 后重启后端生效。
 
-## 二、本次改动文件
+## 二、校验规则（`src/utils/password.js`）
 
-| 相对路径 | 说明 |
+- 长度按字符数计算，须 ≥ `PASSWORD_MIN_LENGTH`（不足返回 `PASSWORD_TOO_SHORT`）。
+- 按 UTF-8 字节数计算不得超过 72 字节（bcrypt 限制，超出返回 `PASSWORD_TOO_LONG`）。
+- 开启复杂度时，必须同时包含 `[A-Z]`、`[a-z]`、`\d`（不满足返回 `PASSWORD_COMPLEXITY`）。
+- 密码哈希使用 `bcryptjs`，cost = 12（纯 JS 实现，不依赖原生编译，便于 Windows 内网部署）。
+
+## 三、生效范围
+
+| 场景 | 位置 |
 |---|---|
-| `backend/src/config/env.js` | 新增 `PASSWORD_MIN_LENGTH`、`PASSWORD_REQUIRE_COMPLEXITY` |
-| `backend/src/utils/password.js` | 新增 `getPasswordPolicy()`、`describePasswordPolicy()`、`validatePasswordPolicy()` |
-| `backend/src/controllers/auth.controller.js` | 新增 `passwordPolicy()`；首次改密使用统一策略校验 |
-| `backend/src/routes/auth.routes.js` | 新增公开路由 `GET /api/v1/auth/password-policy` |
-| `backend/src/services/admin.service.js` | 新建账号、重置密码使用统一策略校验 |
-| `backend/src/services/master-data-import.service.js` | `assertPasswordPolicy` 改为统一策略校验 |
-| `frontend/src/api/auth.js` | 新增 `getPasswordPolicy()` |
-| `frontend/src/views/AdminUsersView.vue` | 新建/重置密码按当前策略动态提示与校验 |
-| `frontend/src/views/ChangePasswordView.vue` | 首次改密页按当前策略动态提示与校验 |
-| `backend/.env.example` | 增加两个密码策略变量示例 |
-| `backend/tests/master-data-import.test.js` | 测试覆盖默认非强密与可选强密 |
+| 管理端新增账号（初始密码） | `admin.service.createAccount` → `normalizeAccountFields` |
+| 管理端重置账号密码 | `admin.service.resetAccountPassword` |
+| 用户修改密码 | `auth.controller.changePassword` |
+| 主数据 Excel 导入：行内“初始密码”与命令行 `--password` | `master-data-import.service` / `scripts/import-master-data.js` |
+| CSV 导入：`DEFAULT_EMPLOYEE_PASSWORD` | `admin.service.importEmployeesFromCsv` |
+| 启动配置校验：`DEFAULT_ADMIN_PASSWORD`、`DEFAULT_FINANCE_PASSWORD`、`DEFAULT_EMPLOYEE_PASSWORD` 至少 8 位 | `src/config/env.js` |
 
-## 三、已部署环境更新步骤
+## 四、接口与前端提示
 
-1. 备份 `C:\Apps\Medical` 与当前静态站点目录。
-2. 将以上源码文件按相对路径覆盖到 `C:\Apps\Medical`（前端 3 个、后端 6 个、测试 1 个、`.env.example` 1 个）。
-3. 后端：无需安装新依赖，执行语法检查后重启服务：
+- `GET /api/v1/auth/password-policy` 返回当前策略：`{ "minLength": 8, "requireComplexity": false }`（无需登录）。
+- 改密页（`frontend/src/views/ChangePasswordView.vue`）与账号管理弹窗读取该接口，按策略显示提示并做前端预校验；最终以服务端校验为准。
+- 首次登录或管理员重置密码后 `must_change_password = true`，用户登录后会被强制跳转到 `/change-password`。
 
-```powershell
-cd C:\Apps\Medical\backend
-node --check src/utils/password.js
-node --check src/config/env.js
-node --check src/controllers/auth.controller.js
-node --check src/routes/auth.routes.js
-node --check src/services/admin.service.js
-node --check src/services/master-data-import.service.js
-# 按现有方式重启：nssm restart <服务名> / pm2 restart <名> / 重启 Windows 服务
-```
+## 五、验证步骤
 
-4. 前端：二选一
-   - 重新构建：`cd C:\Apps\Medical\frontend && npm run build`，替换静态站点目录；
-   - 或直接使用更新包 `Medical98_方案1_审批记录_更新包_v3.zip` 内已构建好的 `frontend/dist/` 替换静态站点目录。
-5. 验证：
-   - `GET http://127.0.0.1:3000/api/v1/auth/password-policy` 返回 `{"minLength":8,"requireComplexity":false}`；
-   - 管理端新建账号/重置密码输入 8 位非强密（如 `12345678`）可成功；
-   - 如需开启强密：`.env` 增加 `PASSWORD_REQUIRE_COMPLEXITY=true` 并重启后端，页面提示自动变为“至少 8 位且包含大写、小写、数字”。
+1. 默认配置下：设置 8 位纯数字密码成功；7 位密码失败并提示“至少 8 位”。
+2. 将 `PASSWORD_REQUIRE_COMPLEXITY=true` 并重启：`abcdefgh` 失败并提示需同时包含大写、小写和数字；`Abcdefg1` 成功。
+3. 将 `PASSWORD_MIN_LENGTH=10` 并重启：`Abcdefg1`（8 位）失败；`Abcdefgh12` 成功。
+4. 前端改密页提示文案随策略变化。

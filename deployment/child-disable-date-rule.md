@@ -1,64 +1,63 @@
-# 子女停用起始日期规则修正（v17）
+# 子女停用起始日期规则 —— 现状说明
 
-## 问题与根因
+> 对应迁移：`backend/migrations/003_children_disable_date.sql`（`employee_children.disabled_date date`）。
+> 本文由最新代码重新生成，描述子女“待停用 / 停用”及历史发票可用性规则。
 
-子女管理页点击【停用】并填写“停用起始日期”后：
+## 一、数据与状态
 
-- 后端保存为 `enabled=false, disabled_date=停用起始日期`；
-- 申请页子女列表、后端分类查询（`getChildren`/`getChildByName`）只查询 `enabled=true` 的子女，导致**停用起始日期尚未到达时子女就立即消失**，该日期之前的发票也无法申请；
-- 子女管理页只要 `enabled=false` 就显示“停用”，没有“待停用”状态。
+`employee_children` 字段：`id`、`employee_id`（指向 `accounts.id`）、`child_name`、`gender`、`birth_date`、`enabled`、`disabled_date`。
 
-## 修正后的业务规则
+子女状态由 `childDisableStatus(child, today)` 计算（后端 `utils/business.js`，前端 `utils/beneficiary.js` 保持同口径）：
 
-1. **状态判定**（按本地日期 `YYYY-MM-DD` 比较）：
-   - `enabled=true` → 正常；
-   - `enabled=false` 且 `disabled_date` 晚于今天 → **待停用**（页面显示“待停用（自YYYY-MM-DD起）”）；到达/超过起始日期后显示“停用（自YYYY-MM-DD起）”；
-   - `enabled=false` 且无停用起始日期 → 停用。
-2. **发票可申请判定**：
-   - 启用子女：正常申请；
-   - 已设置停用起始日期的子女：**发票日期严格早于停用起始日期**的仍可申请（包括起始日期已过的历史发票）；发票日期等于或晚于起始日期不可申请，后端返回 `CHILD_DISABLED` 并提示停用起始日期与当前发票日期；
-   - 未设置停用起始日期的停用子女：不可申请。
-3. **停用接口**：`DELETE /api/v1/admin/children/:id` 必须传合法的 `disabledDate`（`YYYY-MM-DD` 且为真实日期），否则返回 422；停用后列表/申请上下文返回 `disabled_date` 与 `status`（`ACTIVE` / `PENDING_DISABLE` / `DISABLED`）。
+| 状态 | 条件 | 含义 |
+|---|---|---|
+| `ACTIVE` | `enabled = true` | 正常可用 |
+| `PENDING_DISABLE` | `enabled = false` 且 `disabled_date > 今天` | 待停用：停用起始日期尚未到达 |
+| `DISABLED` | 其余（含 `disabled_date` 为空或 ≤ 今天） | 已停用 |
 
-## 代码改动
+## 二、发票可用性规则
 
-### 后端
+`childUsableForInvoice(child, invoiceDate)`：
 
-- `backend/src/utils/business.js`：新增 `childUsableForInvoice(child, invoiceDate)`、`childDisableStatus(child, today)`。
-- `backend/src/repositories/reimbursement.repository.js`：
-  - `getChildren` 改为 `enabled = true OR disabled_date IS NOT NULL`（带出已设停用起始日期的子女供申请页校验历史发票）；
-  - 新增 `getChildrenByName` 返回全部同名子女，由分类逻辑按发票日期判定。
-- `backend/src/services/reimbursement.service.js`：
-  - `mapChild` 增加 `disabledDate`、`status`；
-  - `classify` 改为按发票日期筛选可用子女，新增 `CHILD_DISABLED` 错误（含停用起始日期与发票日期说明）；
-  - `createApplication` 先校验发票日期再分类。
-- `backend/src/services/admin.service.js`：`deleteChild` 强制校验停用起始日期；`listChildren` / 子女增改 / 启停用返回 `status`。
+- 启用中的子女：任何日期均可用；
+- 已停用且设置 `disabled_date` 的子女：**发票日期严格早于停用起始日期**时可用；停用起始日期当天及之后不可用；
+- 未设置 `disabled_date` 的停用子女：不可用。
 
-### 前端
+申请分类（后端 `classify` / 前端 `resolveBeneficiaryType`）：
 
-- `frontend/src/utils/beneficiary.js`：
-  - 新增 `childDisabledDateOf`、`matchedChildren`、`isChildUsableForInvoice`；
-  - `resolveBeneficiaryType`、`validateInvoiceRelation` 支持按发票日期判定，增加 `CHILD_DISABLED` 结果（起始日期前后判断、未提供发票日期的停用子女拒绝创建申请行）。
-- `frontend/src/views/ApplyView.vue`：
-  - 身份判定与解析校验传入发票日期；监听发票日期变化，自动重新约束报销类型并提示；
-  - 报销类型占位与提示增加“子女自YYYY-MM-DD起停用，发票日期须早于该日期”；
-  - 申请页子女标签展示待停用子女（橙色标签“（待停用 自YYYY-MM-DD起）”），已过起始日期的历史停用子女不在标签中展示但仍参与旧发票校验。
-- `frontend/src/views/AdminEmployeesView.vue`：
-  - 子女状态列按规则显示“正常 / 待停用（自…起）/ 停用（自…起）”；
-  - 停用弹窗增加规则说明；确认后根据起始日期提示“已标记为待停用”或“子女已停用”。
+1. 员工为退休人员 → 直接判定 `RETIREE`；
+2. 发票姓名 = 员工姓名 → `EMPLOYEE`；
+3. 按姓名匹配员工名下子女（包含启用中与已设停用日期的子女）：
+   - 匹配到多个可用子女 → `CHILD_NAME_AMBIGUOUS`；
+   - 无可用子女但存在因日期停用的子女 → `CHILD_DISABLED`，提示停用起始日期与当前发票日期；
+   - 存在停用子女但均无日期 → `CHILD_DISABLED`；
+   - 无匹配 → `BENEFICIARY_NOT_MATCHED`；
+4. 子女可用时再校验年度规则 `childYearAllowed`（男职工按 `male_child_year_rule`、女职工按 `female_child_year_rule`，默认奇数/偶数），不符合返回 `CHILD_YEAR_NOT_ALLOWED`。
 
-### 测试
+## 三、管理端维护规则
 
-- 新增/补充 `frontend/tests/beneficiary.test.js`、`backend/tests/business.test.js` 用例。
-- 前端测试 46/46 通过、`vite build` 通过；后端测试 71/71 通过、lint 通过。
-- 临时 PostgreSQL 17 验证：停用缺日期/非法日期被拒；标记停用后 `listChildren`/上下文/员工检索带出 `disabledDate` 与状态；起始日期前发票申请成功、当天及之后返回 `CHILD_DISABLED`；重新启用后清除日期并可正常申请。
+- 停用子女必须指定停用起始日期：
+  - `DELETE /api/v1/admin/children/:id`，请求体 `{ "disabledDate": "YYYY-MM-DD" }`，缺失返回 `DISABLE_DATE_REQUIRED`；
+  - `PUT /api/v1/admin/accounts/:id` 的 `children` 数组中，`enabled=false` 的新停用子女必须带 `disabledDate`（历史上已停用且无日期的子女保持原样）。
+- 启用子女（`POST /admin/children/:id/enable` 或更新时 `enabled=true`）：清空 `disabled_date`。
+- 停用账号时自动停用其启用中的子女，`disabled_date = COALESCE(disabled_date, CURRENT_DATE)`。
+- 账号更新保存子女时：先识别既有子女，仅更新归属当前账号的子女，防止跨账号修改。
 
-## 部署步骤（无数据库变更、无新增依赖）
+## 四、前端展示
 
-1. 覆盖后端文件并**重启后端**：
-   - `backend/src/utils/business.js`
-   - `backend/src/repositories/reimbursement.repository.js`
-   - `backend/src/services/reimbursement.service.js`
-   - `backend/src/services/admin.service.js`
-2. 覆盖前端文件 `frontend/src/utils/beneficiary.js`、`frontend/src/views/ApplyView.vue`、`frontend/src/views/AdminEmployeesView.vue`，并用包内 `frontend/dist` 替换（或自行 `npm run build`）。
-3. 浏览器 `Ctrl+F5` 强制刷新后验证：子女管理点击【停用】选择晚于今天的起始日期 → 状态显示“待停用（自…起）”；该日期前发票可正常解析与提交；起始日期当天及之后的发票被拒绝并提示原因；到达起始日期后状态自动显示“停用（自…起）”。
+- 申请页子女标签：正常子女显示姓名；待停用子女显示“（待停用 自 YYYY-MM-DD 起）”。
+- 申请页仅展示正常与待停用（`disabled_date > 今天`）的子女；历史已停用子女不再展示，但其停用日期之前的发票仍参与后端校验。
+- 行内报销类型下拉与校验基于 `resolveBeneficiaryType`，与后端分类保持一致。
+
+## 五、代码位置
+
+- 后端：`src/utils/business.js`（`childDisableStatus`、`childUsableForInvoice`、`childYearAllowed`）、`src/services/reimbursement.service.js`（`classify`）、`src/services/admin.service.js`（`normalizeChildrenInput`、`deleteChild`、`enableChild`）
+- 前端：`src/utils/beneficiary.js`、`src/views/ApplyView.vue`、`src/views/AdminAccountsView.vue`
+- 测试：`backend/tests/business.test.js`、`frontend/tests/beneficiary.test.js`
+
+## 六、验证步骤
+
+1. 将某子女停用起始日期设为 `2026-06-01`（当前日期早于该日期）：管理端显示“待停用”，申请页可见该子女。
+2. 使用发票日期 `2026-05-31`、姓名为该子女的发票提交：成功。
+3. 使用发票日期 `2026-06-01` 及之后：前端禁止建行/选择类型，后端返回 `CHILD_DISABLED` 并提示停用日期。
+4. 当前日期到达 `2026-06-01` 后，管理端状态变为“停用”，申请页不再展示该子女。
