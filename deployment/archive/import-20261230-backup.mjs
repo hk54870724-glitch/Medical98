@@ -2,16 +2,21 @@
  * 20261230backup.xlsx 业务数据导入脚本（清空业务表，保留员工及账户信息）
  * 以 mig_approver 名义补录历史已报销数据，沿用 MIG-20261223-A2026 口径。
  *
- * 用法：node scripts/import-20261230-backup.mjs [xlsx-path]
+ * 用法：node deployment/archive/import-20261230-backup.mjs [xlsx-path]
+ * 说明：一次性历史数据补录脚本，已归档；依赖 backend/.env 与 backend/node_modules，需在项目主目录执行。
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import ExcelJS from 'exceljs';
-import pg from 'pg';
+import { createRequire } from 'node:module';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const ENV_FILE = path.join(ROOT, '.env');
+// 归档位置：deployment/archive/，项目主目录为其上两级
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const ENV_FILE = path.join(ROOT, 'backend', '.env');
+// 归档后不在 backend 目录内，按 backend/package.json 解析依赖（exceljs / pg）
+const require = createRequire(path.join(ROOT, 'backend', 'package.json'));
+const ExcelJS = require('exceljs');
+const pg = require('pg');
 const XLSX = process.argv[2] || 'C:/Users/1001013/Desktop/20261230backup.xlsx';
 const BATCH = 'MIG-20261223-A2026';
 const YEAR_NO = 2026;
