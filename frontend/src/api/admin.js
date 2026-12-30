@@ -12,24 +12,21 @@ export const deleteCategory = (id) => http.delete(`/admin/reimbursement-categori
 export const createType = (data) => http.post('/admin/reimbursement-types', data);
 export const updateType = (id, data) => http.put(`/admin/reimbursement-types/${id}`, data);
 export const deleteType = (id) => http.delete(`/admin/reimbursement-types/${id}`);
-export const employees = (params) => http.get('/admin/employees', { params });
-export const createEmployee = (data) => http.post('/admin/employees', data);
-export const updateEmployee = (id, data) => http.put(`/admin/employees/${id}`, data);
-export const deleteEmployee = (id) => http.delete(`/admin/employees/${id}`);
-export const enableEmployee = (id) => http.post(`/admin/employees/${id}/enable`);
-export const importEmployees = (form) => http.post('/admin/employees/import', form, { headers: { 'Content-Type': 'multipart/form-data' } });
-// 主数据导出（Excel）：返回 Blob；与导入工具同一格式（员工/子女/员工账号）
+// 员工账号（统一模型：账号=员工，停用同步员工状态）
+export const accounts = (params) => http.get('/admin/accounts', { params });
+export const account = (id) => http.get(`/admin/accounts/${id}`);
+export const createAccount = (data) => http.post('/admin/accounts', data);
+export const updateAccount = (id, data) => http.put(`/admin/accounts/${id}`, data);
+export const resetAccountPassword = (id, data) => http.post(`/admin/accounts/${id}/reset-password`, data);
+export const enableAccount = (id) => http.post(`/admin/accounts/${id}/enable`);
+export const disableAccount = (id) => http.post(`/admin/accounts/${id}/disable`);
+export const importAccounts = (form) => http.post('/admin/accounts/import', form, { headers: { 'Content-Type': 'multipart/form-data' } });
+// 主数据导出（Excel）：返回 Blob；与导入工具同一格式（员工账号/子女）
 export const exportMasterData = (params) => http.get('/admin/master-data/export', { params, responseType: 'blob' });
-export const children = (employeeId) => http.get(`/admin/employees/${employeeId}/children`);
-export const createChild = (employeeId, data) => http.post(`/admin/employees/${employeeId}/children`, data);
+export const children = (accountId) => http.get(`/admin/accounts/${accountId}/children`);
+export const createChild = (accountId, data) => http.post(`/admin/accounts/${accountId}/children`, data);
 export const updateChild = (id, data) => http.put(`/admin/children/${id}`, data);
 export const deleteChild = (id, data) => http.delete(`/admin/children/${id}`, { data });
 export const enableChild = (id) => http.post(`/admin/children/${id}/enable`);
-export const users = (params) => http.get('/admin/users', { params });
-export const createUser = (data) => http.post('/admin/users', data);
-export const updateUser = (id, data) => http.put(`/admin/users/${id}`, data);
-export const resetPassword = (id, data) => http.post(`/admin/users/${id}/reset-password`, data);
-export const enableUser = (id) => http.post(`/admin/users/${id}/enable`);
-export const disableUser = (id) => http.post(`/admin/users/${id}/disable`);
 export const getParameters = () => http.get('/admin/system-parameters');
 export const updateParameters = (data) => http.put('/admin/system-parameters', data);

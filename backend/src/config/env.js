@@ -22,6 +22,8 @@ const envSchema = z.object({
   DEFAULT_ADMIN_PASSWORD: z.string().min(8).default('admin123'),
   DEFAULT_FINANCE_USERNAME: z.string().default('finance01'),
   DEFAULT_FINANCE_PASSWORD: z.string().min(8).default('finance123'),
+  // 员工账号默认初始密码（CSV 导入/历史员工补建账号时使用，首次登录强制改密）
+  DEFAULT_EMPLOYEE_PASSWORD: z.string().min(8).default('12345678'),
   // 密码强度可选项：默认只要求最小长度（默认 8 位，不要求大小写/数字组合）；
   // 设为 true 时额外要求同时包含大写字母、小写字母和数字。
   PASSWORD_MIN_LENGTH: z.coerce.number().int().min(1).max(72).default(8),

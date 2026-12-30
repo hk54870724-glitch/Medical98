@@ -1,34 +1,124 @@
 <template>
   <MainLayout>
     <div class="page-card">
+      <div class="toolbar filter-bar">
+        <a-select v-model="filters.yearId" placeholder="报销年度" allow-clear style="width:140px">
+          <a-option v-for="y in years" :key="y.id" :value="y.id">{{ y.yearNo }}年度</a-option>
+        </a-select>
+        <a-date-picker v-model="filters.applyDate" value-format="YYYY-MM-DD" placeholder="报销日期" allow-clear style="width:150px" />
+        <a-input v-model="filters.employeeKeyword" allow-clear placeholder="员工工号或姓名（模糊）" style="width:200px" @keydown.enter.prevent="search" />
+        <a-button type="primary" :loading="loading" @click="search">查询</a-button>
+        <a-button @click="resetFilters">重置</a-button>
+      </div>
       <div class="toolbar">
         <a-button @click="load">刷新</a-button>
+        <a-button @click="expandAll">展开全部</a-button>
+        <a-button @click="collapseAll">收起全部</a-button>
+        <a-divider direction="vertical" />
         <a-button @click="toggleAll">{{ allSelected ? '取消全选' : '全选' }}</a-button>
-        <a-button type="primary" :disabled="!selectedKeys.length" @click="batchPass">批量通过</a-button>
-        <a-button status="danger" :disabled="!selectedKeys.length" @click="onBatchReject">批量驳回</a-button>
+        <a-button type="primary" :disabled="!selectedKeys.length" @click="selectedBatch('approve')">批量通过（已选 {{ selectedKeys.length }} 条）</a-button>
+        <a-button status="danger" :disabled="!selectedKeys.length" @click="selectedBatch('reject')">批量驳回（已选 {{ selectedKeys.length }} 条）</a-button>
       </div>
-      <a-table :data="items" row-key="detailId" v-model:selectedKeys="selectedKeys" :row-selection="{ type: 'checkbox' }" :pagination="pagination" @page-change="onPageChange" @page-size-change="onPageSizeChange">
+      <div class="amount-summary">
+        <span>筛选结果 <b>{{ summary.total }}</b> 条</span>
+        <span>发票总额 <b>￥{{ money(summary.invoiceAmount) }}</b></span>
+        <span>个人自付合计 <b>￥{{ money(summary.selfPaid) }}</b></span>
+        <span>报销金额合计 <b>￥{{ money(summary.reimbursementAmount) }}</b></span>
+        <span class="sep">|</span>
+        <span>已选 <b>{{ selectedKeys.length }}</b> 条</span>
+        <span>已选发票总额 <b>￥{{ money(selectedInvoice) }}</b></span>
+        <span>已选个人自付 <b>￥{{ money(selectedSelfPaid) }}</b></span>
+        <span>已选报销金额 <b>￥{{ money(selectedReimbursement) }}</b></span>
+      </div>
+      <a-alert v-if="truncated" type="warning" style="margin-bottom:12px">
+        当前筛选条件下待审批明细共 {{ summary.total }} 条，超过单次展示上限 {{ maxDetails }} 条，清单仅显示前 {{ maxDetails }} 条；上方汇总仍按全部筛选结果统计，请设置报销年度、报销日期或员工条件缩小范围后查看与批量处理。
+      </a-alert>
+      <a-table
+        :data="tree"
+        row-key="key"
+        :pagination="false"
+        :loading="loading"
+        :bordered="true"
+        :expanded-keys="expandedKeys"
+        :scroll="{ x: 1680 }"
+        @expanded-change="onExpandedChange"
+      >
         <template #columns>
-          <a-table-column title="申请单" data-index="applicationNo" />
-          <a-table-column title="员工" data-index="employeeName" />
-          <a-table-column title="报销日期">
-            <template #cell="{ record }">{{ formatDate(record.applyDate) }}</template>
-          </a-table-column>
-          <a-table-column title="发票姓名" data-index="invoiceName" />
-          <a-table-column title="发票号码" data-index="invoiceNo" />
-          <a-table-column title="发票日期">
-            <template #cell="{ record }">{{ formatDate(record.invoiceDate) }}</template>
-          </a-table-column>
-          <a-table-column title="个人自付" data-index="selfPaid" />
-          <a-table-column title="报销类型" data-index="typeName" />
-          <a-table-column title="比例">
-            <template #cell="{ record }">{{ Math.round(record.reimbursementRate * 100) }}%</template>
-          </a-table-column>
-          <a-table-column title="报销金额" data-index="reimbursementAmount" />
-          <a-table-column title="操作">
+          <a-table-column title="层级 / 发票姓名" :width="280">
             <template #cell="{ record }">
-              <a-button size="small" type="primary" @click="openApprove(record)">通过</a-button>
-              <a-button size="small" status="danger" @click="reject(record)">驳回</a-button>
+              <span v-if="record.level !== 'detail'" class="group-label">{{ record.label }}</span>
+              <span v-else>{{ record.label }}</span>
+              <a-tag v-if="record.level !== 'detail'" size="small" style="margin-left:8px">{{ record.count }} 条</a-tag>
+            </template>
+          </a-table-column>
+          <a-table-column title="选择" :width="64" align="center">
+            <template #title>
+              <a-checkbox :model-value="allSelected" :indeterminate="someSelected" @change="toggleAll" />
+            </template>
+            <template #cell="{ record }">
+              <a-checkbox :model-value="isNodeChecked(record)" :indeterminate="isNodeIndeterminate(record)" @change="toggleNode(record)" />
+            </template>
+          </a-table-column>
+          <a-table-column title="发票日期" :width="110">
+            <template #cell="{ record }">
+              <template v-if="record.level === 'detail'">{{ formatDate(record.record.invoiceDate) }}</template>
+            </template>
+          </a-table-column>
+          <a-table-column title="报销类型" :width="140">
+            <template #cell="{ record }">
+              <template v-if="record.level === 'detail'">{{ record.record.typeName }}</template>
+            </template>
+          </a-table-column>
+          <a-table-column title="比例" :width="70" align="right">
+            <template #cell="{ record }">
+              <template v-if="record.level === 'detail'">{{ Math.round(record.record.reimbursementRate * 100) }}%</template>
+            </template>
+          </a-table-column>
+          <a-table-column title="发票总额" :width="120" align="right">
+            <template #cell="{ record }">
+              <span :class="{ 'level-amount': record.level !== 'detail' }">￥{{ money(record.invoiceAmount) }}</span>
+            </template>
+          </a-table-column>
+          <a-table-column title="个人自付" :width="120" align="right">
+            <template #cell="{ record }">
+              <span :class="{ 'level-amount': record.level !== 'detail' }">￥{{ money(record.selfPaid) }}</span>
+            </template>
+          </a-table-column>
+          <a-table-column title="报销金额" :width="120" align="right">
+            <template #cell="{ record }">
+              <span :class="{ 'level-amount': record.level !== 'detail' }">￥{{ money(record.reimbursementAmount) }}</span>
+            </template>
+          </a-table-column>
+          <a-table-column title="员工" :width="180">
+            <template #cell="{ record }">
+              <template v-if="record.level === 'detail'">{{ record.record.employeeName }}（{{ record.record.employeeNo }}）</template>
+            </template>
+          </a-table-column>
+          <a-table-column title="申请单号" :width="150">
+            <template #cell="{ record }">
+              <template v-if="record.level === 'detail' || record.level === 'application'">{{ record.record?.applicationNo || record.applicationNo }}</template>
+            </template>
+          </a-table-column>
+          <a-table-column title="报销日期" :width="110">
+            <template #cell="{ record }">
+              <template v-if="record.level === 'detail'">{{ formatDate(record.record.applyDate) }}</template>
+            </template>
+          </a-table-column>
+          <a-table-column title="发票号码" :width="150">
+            <template #cell="{ record }">
+              <template v-if="record.level === 'detail'">{{ record.record.invoiceNo }}</template>
+            </template>
+          </a-table-column>
+          <a-table-column title="操作" :width="200" fixed="right">
+            <template #cell="{ record }">
+              <template v-if="record.level === 'detail'">
+                <a-button size="small" type="primary" @click="openApprove(record.record)">通过</a-button>
+                <a-button size="small" status="danger" style="margin-left:6px" @click="reject(record.record)">驳回</a-button>
+              </template>
+              <template v-else>
+                <a-button size="small" type="primary" @click="nodeBatch(record, 'approve')">本层通过</a-button>
+                <a-button size="small" status="danger" style="margin-left:6px" @click="nodeBatch(record, 'reject')">本层驳回</a-button>
+              </template>
             </template>
           </a-table-column>
         </template>
@@ -74,22 +164,42 @@
 </template>
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue';
-import { Message } from '@arco-design/web-vue';
+import { Message, Modal } from '@arco-design/web-vue';
 import MainLayout from '../layouts/MainLayout.vue';
-import { getPendingApprovals, approveDetail, rejectDetail, batchApprove, batchReject, getCategories } from '../api/reimbursement';
+import { getPendingApprovals, getApprovalOptions, approveDetail, rejectDetail, batchApprove, batchReject, getCategories } from '../api/reimbursement';
 import { formatDate } from '../utils/date';
+import { buildApprovalTree, collectGroupKeys, collectLeafIds } from '../utils/approvalTree';
 
 const items = ref([]);
+const tree = ref([]);
+const expandedKeys = ref([]);
 const selectedKeys = ref([]);
-const page = ref(1);
-const pageSize = ref(20);
-const total = ref(0);
+const loading = ref(false);
+const truncated = ref(false);
+const maxDetails = ref(5000);
+const years = ref([]);
+const summary = reactive({ total: 0, invoiceAmount: 0, selfPaid: 0, reimbursementAmount: 0 });
+const filters = reactive({ yearId: null, applyDate: '', employeeKeyword: '' });
 const categories = ref([]);
 const approveVisible = ref(false);
 const editing = ref(null);
 const form = reactive({ selfPaid: 0, reimbursementTypeId: null, applyDate: '', remark: '' });
 
-const allSelected = computed(() => items.value.length > 0 && selectedKeys.value.length === items.value.length);
+const MAX_BATCH_ITEMS = 1000;
+const money = (v) => Number(v || 0).toFixed(2);
+const detailMap = computed(() => {
+  const map = new Map();
+  for (const item of items.value) map.set(Number(item.detailId), item);
+  return map;
+});
+const selectedSet = computed(() => new Set(selectedKeys.value.map(Number)));
+const selectedRows = computed(() => selectedKeys.value.map(id => detailMap.value.get(Number(id))).filter(Boolean));
+const selectedInvoice = computed(() => selectedRows.value.reduce((s, i) => s + Number(i.totalAmount || 0), 0));
+const selectedSelfPaid = computed(() => selectedRows.value.reduce((s, i) => s + Number(i.selfPaid || 0), 0));
+const selectedReimbursement = computed(() => selectedRows.value.reduce((s, i) => s + Number(i.reimbursementAmount || 0), 0));
+const allLeafIds = computed(() => collectLeafIds(tree.value));
+const allSelected = computed(() => allLeafIds.value.length > 0 && allLeafIds.value.every(id => selectedSet.value.has(Number(id))));
+const someSelected = computed(() => selectedKeys.value.length > 0 && !allSelected.value);
 // 报销类型限定为该明细报销分类下的启用类型（后端同样校验分类一致）
 const availableTypes = computed(() => {
   const code = editing.value?.beneficiaryType;
@@ -97,26 +207,107 @@ const availableTypes = computed(() => {
 });
 const previewRate = computed(() => availableTypes.value.find(t => t.id === form.reimbursementTypeId)?.reimbursementRate || 0);
 const previewAmount = computed(() => Math.round(Number(form.selfPaid || 0) * Number(previewRate.value) * 100) / 100);
-// 服务端分页：分页控件绑定后端 total/current/pageSize，翻页需重新请求对应页数据
-const pagination = computed(() => ({ current: page.value, pageSize: pageSize.value, total: total.value, showTotal: true, showPageSize: true, pageSizeOptions: [10, 20, 50, 100] }));
 
 const error = e => Message.error({ content: e.message || '操作失败', duration: 5000 });
 const load = async () => {
-  const r = await getPendingApprovals({ page: page.value, pageSize: pageSize.value });
-  items.value = r.data.items || [];
-  total.value = r.data.total ?? 0;
-  selectedKeys.value = [];
-  // 审批/驳回后当前页可能已无数据，回退到上一页
-  if (!items.value.length && page.value > 1) { page.value -= 1; await load(); }
+  loading.value = true;
+  try {
+    const r = await getPendingApprovals(buildFilterPayload());
+    items.value = r.data.items || [];
+    tree.value = buildApprovalTree(items.value);
+    truncated.value = Boolean(r.data.truncated);
+    maxDetails.value = Number(r.data.maxDetails || 5000);
+    Object.assign(summary, { total: 0, invoiceAmount: 0, selfPaid: 0, reimbursementAmount: 0 }, r.data.summary || {});
+    selectedKeys.value = [];
+    // 默认展开年度与日期层，员工层折叠（点击员工行箭头可展开申请单与明细）
+    expandedKeys.value = collectGroupKeys(tree.value, 'employee');
+  } catch (e) { error(e); } finally { loading.value = false; }
 };
-const onPageChange = (p) => { page.value = p; load(); };
-const onPageSizeChange = (s) => { pageSize.value = s; page.value = 1; load(); };
-const toggleAll = () => { selectedKeys.value = allSelected.value ? [] : items.value.map(i => i.detailId); };
+const buildFilterPayload = () => {
+  const payload = {};
+  if (filters.yearId) payload.yearId = filters.yearId;
+  if (filters.applyDate) payload.applyDate = filters.applyDate;
+  if (String(filters.employeeKeyword || '').trim()) payload.employeeKeyword = filters.employeeKeyword.trim();
+  return payload;
+};
+const search = () => { load(); };
+const resetFilters = () => { Object.assign(filters, { yearId: null, applyDate: '', employeeKeyword: '' }); load(); };
+const onExpandedChange = (keys) => { expandedKeys.value = keys; };
+const expandAll = () => { expandedKeys.value = collectGroupKeys(tree.value); };
+const collapseAll = () => { expandedKeys.value = []; };
+
+/* ---------- 勾选（树节点与其下全部明细联动） ---------- */
+const isNodeChecked = (node) => {
+  const ids = node.leafIds || [];
+  return ids.length > 0 && ids.every(id => selectedSet.value.has(Number(id)));
+};
+const isNodeIndeterminate = (node) => {
+  const ids = node.leafIds || [];
+  if (!ids.length) return false;
+  const hit = ids.filter(id => selectedSet.value.has(Number(id))).length;
+  return hit > 0 && hit < ids.length;
+};
+const toggleNode = (node) => {
+  const ids = (node.leafIds || []).map(Number);
+  if (!ids.length) return;
+  const next = new Set(selectedSet.value);
+  if (isNodeChecked(node)) ids.forEach(id => next.delete(id));
+  else ids.forEach(id => next.add(id));
+  selectedKeys.value = [...next];
+};
+const toggleAll = () => {
+  selectedKeys.value = allSelected.value ? [] : allLeafIds.value.map(Number);
+};
+
+/* ---------- 批量处理 ---------- */
 const reportBatch = (results = []) => {
   const failed = results.filter(x => !x.success);
-  if (!failed.length) { Message.success('批量处理完成'); return; }
-  Message.warning({ content: `${failed.length} 条未处理成功：${failed[0].message || failed[0].code}`, duration: 6000 });
+  if (!failed.length) { Message.success(`批量处理完成，共处理 ${results.length} 条`); return; }
+  Message.warning({ content: `共处理 ${results.length} 条，其中 ${failed.length} 条未处理成功：${failed[0].message || failed[0].code}`, duration: 6000 });
 };
+const submitBatch = async (itemsPayload, kind) => {
+  try {
+    const payload = { items: itemsPayload.map(detailId => ({ detailId })) };
+    const r = kind === 'approve' ? await batchApprove(payload) : await batchReject(payload);
+    reportBatch(r.data);
+    await load();
+    return true;
+  } catch (e) { error(e); return false; }
+};
+// 层级节点批量通过/驳回：处理该节点下全部待审批明细
+const nodeBatch = (node, kind) => {
+  const ids = (node.leafIds || []).map(Number);
+  if (!ids.length) { Message.warning('该层级下没有待审批明细'); return; }
+  if (ids.length > MAX_BATCH_ITEMS) {
+    Message.warning(`单次批量处理最多 ${MAX_BATCH_ITEMS} 条，该层级共 ${ids.length} 条，请先按年度、报销日期或员工筛选缩小范围后分层处理`);
+    return;
+  }
+  const label = kind === 'approve' ? '通过' : '驳回';
+  Modal.warning({
+    title: `批量${label}：${node.label}`,
+    content: `该层级共 ${node.count} 条待审批明细，发票总额 ￥${money(node.invoiceAmount)}，个人自付合计 ￥${money(node.selfPaid)}，报销金额合计 ￥${money(node.reimbursementAmount)}。确认全部${label}？`,
+    hideCancel: false,
+    okText: `确认${label}`,
+    cancelText: '取消',
+    onBeforeOk: () => submitBatch(ids, kind)
+  });
+};
+// 已勾选行批量通过/驳回（跨层级勾选汇总）
+const selectedBatch = (kind) => {
+  const ids = selectedKeys.value.map(Number);
+  if (!ids.length) { Message.warning('请先勾选待审批明细'); return; }
+  if (ids.length > MAX_BATCH_ITEMS) { Message.warning(`单次批量处理最多 ${MAX_BATCH_ITEMS} 条，当前已选 ${ids.length} 条，请减少勾选`); return; }
+  const label = kind === 'approve' ? '通过' : '驳回';
+  Modal.warning({
+    title: `批量${label}（已选）`,
+    content: `已选 ${ids.length} 条待审批明细，发票总额 ￥${money(selectedInvoice.value)}，个人自付合计 ￥${money(selectedSelfPaid.value)}，报销金额合计 ￥${money(selectedReimbursement.value)}。确认全部${label}？`,
+    hideCancel: false,
+    okText: `确认${label}`,
+    cancelText: '取消',
+    onBeforeOk: () => submitBatch(ids, kind)
+  });
+};
+
 const openApprove = (record) => {
   editing.value = record;
   Object.assign(form, { selfPaid: record.selfPaid, reimbursementTypeId: record.reimbursementTypeId, applyDate: record.applyDate, remark: '' });
@@ -133,11 +324,33 @@ const submitApprove = async () => {
   } catch (e) { error(e); return false; }
 };
 const reject = async (record) => { try { await rejectDetail({ detailId: record.detailId }); Message.success('已驳回'); await load(); } catch (e) { error(e); } };
-const batchPass = async () => { try { const r = await batchApprove({ items: selectedKeys.value.map(k => ({ detailId: k })) }); reportBatch(r.data); await load(); } catch (e) { error(e); } };
-const onBatchReject = async () => { try { const r = await batchReject({ items: selectedKeys.value.map(k => ({ detailId: k })) }); reportBatch(r.data); await load(); } catch (e) { error(e); } };
 
 onMounted(async () => {
-  try { const r = await getCategories(); categories.value = r.data || []; } catch (e) { error(e); }
+  try {
+    const [c, o] = await Promise.all([getCategories(), getApprovalOptions()]);
+    categories.value = c.data || [];
+    years.value = o.data?.years || [];
+  } catch (e) { error(e); }
   await load();
 });
 </script>
+
+<style scoped>
+.filter-bar { margin-bottom: 12px; }
+.amount-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  background: #f7f8fa;
+  border-radius: 4px;
+  font-size: 13px;
+  color: #4e5969;
+}
+.amount-summary b { color: #1d2129; }
+.amount-summary .sep { color: #c9cdd4; }
+.group-label { font-weight: 600; color: #1d2129; }
+.level-amount { font-weight: 600; color: #1d2129; }
+</style>

@@ -9,24 +9,37 @@ export async function getYear(client, yearId) {
 }
 
 export async function getEmployee(client, employeeId) {
-  const r = await client.query(`SELECT * FROM employees WHERE id = $1`, [employeeId]);
+  const r = await client.query(`SELECT * FROM accounts WHERE id = $1`, [employeeId]);
   return r.rows[0] ?? null;
 }
 
 export async function getEmployeeByNo(client, employeeNo) {
-  const r = await client.query(`SELECT * FROM employees WHERE employee_no = $1 AND enabled = true`, [employeeNo]);
+  const r = await client.query(`SELECT * FROM accounts WHERE employee_no = $1 AND enabled = true`, [employeeNo]);
   return r.rows[0] ?? null;
 }
 
-export async function getChildren(client, employeeId) {
-  const r = await client.query(`SELECT * FROM employee_children WHERE employee_id = $1 AND enabled = true ORDER BY id`, [employeeId]);
+// 审批角色检索报销员工：工号/姓名模糊匹配（仅启用员工），精确匹配优先
+export async function searchEmployees(client, keyword, limit = 30) {
+  const escaped = String(keyword).replace(/[\\%_]/g, '\\$&');
+  const r = await client.query(
+    `SELECT * FROM accounts
+     WHERE enabled = true AND (employee_no ILIKE $1 OR name ILIKE $1)
+     ORDER BY (employee_no = $2) DESC, (name = $2) DESC, employee_no
+     LIMIT $3`,
+    [`%${escaped}%`, keyword, limit]
+  );
   return r.rows;
 }
 
-export async function getChildByName(client, employeeId, name) {
-  const r = await client.query(`SELECT * FROM employee_children WHERE employee_id = $1 AND child_name = $2 AND enabled = true LIMIT 2`, [employeeId, name]);
-  if (r.rows.length > 1) return { duplicateName: true, child: null };
-  return { duplicateName: false, child: r.rows[0] ?? null };
+export async function getChildren(client, employeeId) {
+  // 包含已标记停用起始日期的子女：其停用起始日期之前的历史发票仍可申请，由分类逻辑按发票日期判定
+  const r = await client.query(`SELECT * FROM employee_children WHERE employee_id = $1 AND (enabled = true OR disabled_date IS NOT NULL) ORDER BY id`, [employeeId]);
+  return r.rows;
+}
+
+export async function getChildrenByName(client, employeeId, name) {
+  const r = await client.query(`SELECT * FROM employee_children WHERE employee_id = $1 AND child_name = $2 ORDER BY id`, [employeeId, name]);
+  return r.rows;
 }
 
 export async function getRateType(client, typeId) {
@@ -94,7 +107,7 @@ export async function registerInvoice(client, invoiceNo, detailId, applicationId
 }
 
 export async function findPendingDetail(client, detailId) {
-  const r = await client.query(`SELECT rd.*, ra.employee_id, ra.year_id, ra.application_no, to_char(ra.apply_date,'YYYY-MM-DD') AS apply_date_text, e.name AS employee_name, e.gender AS employee_gender, e.department, e.hire_date, e.leave_date, e.employment_status, rt.category_id, rt.reimbursement_rate AS configured_rate, rc.code AS category_code, rc.name AS category_name FROM reimbursement_details rd JOIN reimbursement_applications ra ON ra.id = rd.application_id JOIN employees e ON e.id = ra.employee_id JOIN reimbursement_types rt ON rt.id = rd.reimbursement_type_id JOIN reimbursement_categories rc ON rc.id = rt.category_id WHERE rd.id = $1 FOR UPDATE`, [detailId]);
+  const r = await client.query(`SELECT rd.*, ra.employee_id, ra.year_id, ra.application_no, to_char(ra.apply_date,'YYYY-MM-DD') AS apply_date_text, e.name AS employee_name, e.gender AS employee_gender, e.department, e.hire_date, e.leave_date, e.employment_status, rt.category_id, rt.reimbursement_rate AS configured_rate, rc.code AS category_code, rc.name AS category_name FROM reimbursement_details rd JOIN reimbursement_applications ra ON ra.id = rd.application_id JOIN accounts e ON e.id = ra.employee_id JOIN reimbursement_types rt ON rt.id = rd.reimbursement_type_id JOIN reimbursement_categories rc ON rc.id = rt.category_id WHERE rd.id = $1 FOR UPDATE`, [detailId]);
   return r.rows[0] ?? null;
 }
 

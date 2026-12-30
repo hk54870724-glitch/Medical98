@@ -44,6 +44,26 @@ export function childYearAllowed(employeeGender, yearNo, oddRule = 'ODD', evenRu
   return rule === 'ODD' ? isOdd : !isOdd;
 }
 
+// 子女是否可用于某张发票：启用子女正常可用；已设置停用起始日期的子女，
+// 停用起始日期之前（严格早于）的发票仍可申请，起始日期当天及之后不可申请。
+export function childUsableForInvoice(child, invoiceDate) {
+  if (!child) return false;
+  if (child.enabled === true) return true;
+  const disabledDate = String(child.disabled_date ?? child.disabledDate ?? '').trim();
+  const date = String(invoiceDate ?? '').trim();
+  if (!disabledDate || !date) return false;
+  return date < disabledDate;
+}
+
+// 子女状态：ACTIVE=正常；PENDING_DISABLE=待停用（停用起始日期尚未到达）；DISABLED=停用
+export function childDisableStatus(child, today) {
+  if (child?.enabled === true) return 'ACTIVE';
+  const disabledDate = String(child?.disabled_date ?? child?.disabledDate ?? '').trim();
+  if (!disabledDate) return 'DISABLED';
+  const current = String(today ?? '').trim();
+  return current && current < disabledDate ? 'PENDING_DISABLE' : 'DISABLED';
+}
+
 // 审批角色（HR/FINANCE/ADMIN）可代任意启用员工提交报销申请
 export function canSubmitForOthers(roleCode) {
   return ['HR', 'FINANCE', 'ADMIN'].includes(roleCode);

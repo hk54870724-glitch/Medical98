@@ -9,8 +9,9 @@ export async function loadCurrentUser(req, _res, next) {
       return next();
     }
     const result = await query(
-      `SELECT id, username, role_code, employee_id, enabled, must_change_password
-       FROM users WHERE id = $1`,
+      `SELECT id, username, role_code, employee_no, name, department, employment_status,
+              enabled, must_change_password
+       FROM accounts WHERE id = $1`,
       [userId]
     );
     const user = result.rows[0];

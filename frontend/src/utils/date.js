@@ -26,3 +26,13 @@ export function formatDateTime(value, fallback = '-') {
   if (Number.isNaN(d.getTime())) return String(value);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
+
+// 报销申请页默认报销日期：每月 20 日结算；
+// 当前日期大于 20 日时自动取下一个月的 20 日（如 2026-12-28 → 2027-01-20），否则取当月 20 日
+export function defaultApplyDate(now = new Date()) {
+  const d = now instanceof Date ? now : new Date(now);
+  const year = d.getFullYear();
+  const month = d.getMonth();
+  const target = d.getDate() > 20 ? new Date(year, month + 1, 20) : new Date(year, month, 20);
+  return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-20`;
+}

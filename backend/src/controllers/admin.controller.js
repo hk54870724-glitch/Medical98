@@ -12,26 +12,23 @@ export const deleteCategory=async(req,res)=>ok(res,await svc.deleteCategory(req.
 export const createType=async(req,res)=>ok(res,await svc.createType(req.currentUser,req.body),'创建成功',201);
 export const updateType=async(req,res)=>ok(res,await svc.updateType(req.currentUser,Number(req.params.id),req.body));
 export const deleteType=async(req,res)=>ok(res,await svc.deleteType(req.currentUser,Number(req.params.id)));
-export const employees=async(req,res)=>ok(res,await svc.listEmployees({keyword:req.query.keyword,page:req.query.page,pageSize:req.query.pageSize,activeOnly:req.query.activeOnly}));
-export const createEmployee=async(req,res)=>ok(res,await svc.createEmployee(req.currentUser,req.body),'创建成功',201);
-export const updateEmployee=async(req,res)=>ok(res,await svc.updateEmployee(req.currentUser,Number(req.params.id),req.body));
-export const deleteEmployee=async(req,res)=>ok(res,await svc.deleteEmployee(req.currentUser,Number(req.params.id)));
-export const enableEmployee=async(req,res)=>ok(res,await svc.enableEmployee(req.currentUser,Number(req.params.id)));
-export const importEmployees=async(req,res)=>ok(res,await svc.importEmployeesFromCsv(req.currentUser,req.file.buffer),'导入成功');
+// 统一账号（账号+员工资料+子女）
+export const accounts=async(req,res)=>ok(res,await svc.listAccounts({keyword:req.query.keyword,roleCode:req.query.roleCode,enabled:req.query.enabled,employmentStatus:req.query.employmentStatus,activeOnly:req.query.activeOnly,page:req.query.page,pageSize:req.query.pageSize}));
+export const account=async(req,res)=>ok(res,await svc.getAccount(Number(req.params.id)));
+export const createAccount=async(req,res)=>ok(res,await svc.createAccount(req.currentUser,req.body),'创建成功',201);
+export const updateAccount=async(req,res)=>ok(res,await svc.updateAccount(req.currentUser,Number(req.params.id),req.body));
+export const resetAccountPassword=async(req,res)=>ok(res,await svc.resetAccountPassword(req.currentUser,Number(req.params.id),req.body));
+export const enableAccount=async(req,res)=>ok(res,await svc.enableAccount(req.currentUser,Number(req.params.id)));
+export const disableAccount=async(req,res)=>ok(res,await svc.disableAccount(req.currentUser,Number(req.params.id)));
+export const importAccounts=async(req,res)=>ok(res,await svc.importEmployeesFromCsv(req.currentUser,req.file.buffer),'导入成功');
 export const children=async(req,res)=>ok(res,await svc.listChildren(Number(req.params.employeeId)));
 export const createChild=async(req,res)=>ok(res,await svc.createChild(Number(req.params.employeeId),req.body),'创建成功',201);
 export const updateChild=async(req,res)=>ok(res,await svc.updateChild(Number(req.params.id),req.body));
 export const deleteChild=async(req,res)=>ok(res,await svc.deleteChild(Number(req.params.id),req.body));
 export const enableChild=async(req,res)=>ok(res,await svc.enableChild(Number(req.params.id)));
-export const users=async(req,res)=>ok(res,await svc.listUsers({keyword:req.query.keyword,roleCode:req.query.roleCode,enabled:req.query.enabled,employeeStatus:req.query.employeeStatus,page:req.query.page,pageSize:req.query.pageSize}));
-export const createUser=async(req,res)=>ok(res,await svc.createUser(req.currentUser,req.body),'创建成功',201);
-export const updateUser=async(req,res)=>ok(res,await svc.updateUser(req.currentUser,Number(req.params.id),req.body));
-export const resetPassword=async(req,res)=>ok(res,await svc.resetPassword(req.currentUser,Number(req.params.id),req.body));
-export const enableUser=async(req,res)=>ok(res,await svc.setUserEnabled(req.currentUser,Number(req.params.id),true));
-export const disableUser=async(req,res)=>ok(res,await svc.setUserEnabled(req.currentUser,Number(req.params.id),false));
 export const parameters=async(req,res)=>ok(res,await svc.getParameters());
 export const updateParameters=async(req,res)=>ok(res,await svc.updateParameters(req.currentUser,req.body));
-// 主数据导出（Excel）：按导入工具同一格式输出 员工/子女/员工账号 三个 Sheet，可直接再导入
+// 主数据导出（Excel）：统一导出「员工账号」与「子女」两个 Sheet（与导入工具同格式）
 export const exportMasterData=async(req,res)=>{
   const only=String(req.query.only||'').split(',').map(s=>s.trim()).filter(Boolean);
   const enabledOnly=['true','1'].includes(String(req.query.enabledOnly||'').toLowerCase());

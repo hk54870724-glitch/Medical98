@@ -11,8 +11,9 @@ const routes = [
   { path: '/admin/years', component: () => import('../views/AdminYearsView.vue'), meta: { roles: ['ADMIN'] } },
   { path: '/admin/approval-history', component: () => import('../views/ApprovalHistoryView.vue'), meta: { roles: ['ADMIN'] } },
   { path: '/admin/rules', component: () => import('../views/AdminRulesView.vue'), meta: { roles: ['ADMIN'] } },
-  { path: '/admin/employees', component: () => import('../views/AdminEmployeesView.vue'), meta: { roles: ['ADMIN'] } },
-  { path: '/admin/users', component: () => import('../views/AdminUsersView.vue'), meta: { roles: ['ADMIN'] } }
+  { path: '/admin/accounts', component: () => import('../views/AdminAccountsView.vue'), meta: { roles: ['ADMIN'] } },
+  { path: '/admin/employees', redirect: '/admin/accounts' },
+  { path: '/admin/users', redirect: '/admin/accounts' }
 ];
 
 const router = createRouter({ history: createWebHistory(), routes });

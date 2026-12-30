@@ -16,8 +16,8 @@ async function seedUsers() {
   console.log('finance01 hash:', financeHash);
 
   const insertSql = `
-INSERT INTO users(username, password_hash, role_code, enabled, must_change_password)
-VALUES ($1,$2,$3,true,true)
+INSERT INTO accounts(employee_no, name, gender, department, employee_category, hire_date, employment_status, enabled, username, password_hash, role_code, must_change_password)
+VALUES ($1,$1,'M','系统管理','MANAGEMENT',CURRENT_DATE,'ACTIVE',true,$1,$2,$3,true)
 ON CONFLICT(username) DO NOTHING;
   `;
 

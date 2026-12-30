@@ -1,8 +1,8 @@
 import { withTransaction } from '../db/pool.js';
 import { AppError } from '../utils/http.js';
-import { calcReimbursementAmount, canSubmitForOthers, childYearAllowed, diffFields, isWithinDateRange, validateSelfPaidAgainstTotal } from '../utils/business.js';
+import { calcReimbursementAmount, canSubmitForOthers, childDisableStatus, childUsableForInvoice, childYearAllowed, diffFields, isWithinDateRange, validateSelfPaidAgainstTotal } from '../utils/business.js';
 import {
-  getDefaultYear, getYear, getEmployee, getEmployeeByNo, getChildren, getChildByName, getRateType,
+  getDefaultYear, getYear, getEmployee, getEmployeeByNo, searchEmployees, getChildren, getChildrenByName, getRateType,
   ensureQuotaRow, getQuotaUsed, insertApplication, insertDetail, registerInvoice, refreshApplicationTotals,
   findPendingDetail, findApplicationCreator
 } from '../repositories/reimbursement.repository.js';
@@ -51,13 +51,21 @@ function mapEmployee(row) {
 }
 
 function mapChild(row) {
-  return { id: row.id, childName: row.child_name, gender: row.gender, birthDate: row.birth_date, enabled: row.enabled };
+  return {
+    id: row.id,
+    childName: row.child_name,
+    gender: row.gender,
+    birthDate: row.birth_date,
+    enabled: row.enabled,
+    disabledDate: row.disabled_date ?? null,
+    status: childDisableStatus(row, localYmd())
+  };
 }
 
 function mapPendingDetail(row) {
   return {
-    detailId: row.detail_id,
-    applicationId: row.application_id,
+    detailId: Number(row.detail_id),
+    applicationId: Number(row.application_id),
     applicationNo: row.application_no,
     yearNo: row.year_no,
     employeeNo: row.employee_no,
@@ -87,16 +95,29 @@ function assertInvoiceDate({ invoiceDate, year, employee }) {
   if (employee.leave_date && invoiceDate > employee.leave_date) throw new AppError('INVOICE_AFTER_LEAVE_DATE', '发票日期晚于员工离职日期', 422);
 }
 
-async function classify(client, employee, invoiceName, year) {
+async function classify(client, employee, invoiceName, invoiceDate, year) {
   if (employee.employment_status === 'RETIRED') return { beneficiaryType: 'RETIREE', childId: null };
   if (invoiceName === employee.name) return { beneficiaryType: 'EMPLOYEE', childId: null };
-  const found = await getChildByName(client, employee.id, invoiceName);
-  if (found.duplicateName) throw new AppError('CHILD_NAME_AMBIGUOUS', '员工名下存在同名子女，无法自动判定', 422);
-  if (!found.child) throw new AppError('BENEFICIARY_NOT_MATCHED', '发票姓名既不是员工本人，也不是已登记子女', 422);
+  const children = await getChildrenByName(client, employee.id, invoiceName);
+  // 启用子女可用；已标记停用起始日期的子女，仅停用起始日期之前的发票可用
+  const usable = children.filter(child => childUsableForInvoice(child, invoiceDate));
+  if (usable.length > 1) throw new AppError('CHILD_NAME_AMBIGUOUS', '员工名下存在同名子女，无法自动判定', 422);
+  const child = usable[0];
+  if (!child) {
+    const disabledByDate = children.filter(child => !child.enabled && child.disabled_date && String(invoiceDate) >= String(child.disabled_date));
+    if (disabledByDate.length) {
+      const disabledDate = String(disabledByDate[0].disabled_date);
+      throw new AppError('CHILD_DISABLED', `子女“${invoiceName}”停用起始日期为${disabledDate}，仅该日期之前的发票可以申请（当前发票日期${invoiceDate}）`, 422);
+    }
+    if (children.some(child => !child.enabled)) {
+      throw new AppError('CHILD_DISABLED', `子女“${invoiceName}”已停用，无法申请`, 422);
+    }
+    throw new AppError('BENEFICIARY_NOT_MATCHED', '发票姓名既不是员工本人，也不是已登记子女', 422);
+  }
   if (!childYearAllowed(employee.gender, year.year_no, year.male_child_year_rule, year.female_child_year_rule)) {
     throw new AppError('CHILD_YEAR_NOT_ALLOWED', `${year.year_no}年度不符合该员工子女报销年度规则`, 422);
   }
-  return { beneficiaryType: 'CHILD', childId: found.child.id };
+  return { beneficiaryType: 'CHILD', childId: child.id };
 }
 
 export async function getContext(user) {
@@ -104,7 +125,7 @@ export async function getContext(user) {
     const defaultYear = await getDefaultYear(client);
     if (!defaultYear) throw new AppError('DEFAULT_YEAR_NOT_FOUND', '当前没有可用的默认报销年度账套', 500);
     const years = await client.query(`SELECT id, year_no, status, allow_backfill, is_default FROM reimbursement_years WHERE status='ACTIVE' ORDER BY year_no DESC`);
-    const employee = user.employee_id ? await getEmployee(client, user.employee_id) : null;
+    const employee = await getEmployee(client, user.id);
     const setting = await client.query(`SELECT param_value FROM system_parameters WHERE param_key='children_visible' LIMIT 1`);
     const childrenVisible = String(setting.rows[0]?.param_value ?? 'true').toLowerCase() === 'true';
     const children = employee && childrenVisible ? (await getChildren(client, employee.id)).map(mapChild) : [];
@@ -123,10 +144,19 @@ export async function getEmployeeLookup(employeeNo) {
   });
 }
 
+export async function searchEmployeeList(keyword) {
+  const kw = String(keyword ?? '').trim();
+  if (!kw) return [];
+  return withTransaction(async client => {
+    const rows = await searchEmployees(client, kw, 30);
+    return rows.map(mapEmployee);
+  });
+}
+
 export async function getQuota(user, employeeId, yearId) {
-  const targetEmployeeId = Number(employeeId ?? user.employee_id);
+  const targetEmployeeId = Number(employeeId ?? user.id);
   if (!targetEmployeeId) throw new AppError('EMPLOYEE_ACCOUNT_REQUIRED', '未指定报销员工', 403);
-  if (targetEmployeeId !== Number(user.employee_id) && !canSubmitForOthers(user.role_code)) {
+  if (targetEmployeeId !== Number(user.id) && !canSubmitForOthers(user.role_code)) {
     throw new AppError('FORBIDDEN', '无权查看该员工的年度额度', 403);
   }
   return withTransaction(async client => {
@@ -150,9 +180,9 @@ function generateApplicationNo() {
 
 export async function createApplication(user, payload) {
   // 审批角色可代任意员工提交；员工本人只能提交自己的申请
-  const targetEmployeeId = payload.employeeId === undefined ? Number(user.employee_id) : Number(payload.employeeId);
+  const targetEmployeeId = payload.employeeId === undefined ? Number(user.id) : Number(payload.employeeId);
   if (!targetEmployeeId) throw new AppError('EMPLOYEE_ACCOUNT_REQUIRED', '当前账号未绑定员工主数据，无法申请', 403);
-  const onBehalf = targetEmployeeId !== Number(user.employee_id);
+  const onBehalf = targetEmployeeId !== Number(user.id);
   if (onBehalf && !canSubmitForOthers(user.role_code)) throw new AppError('FORBIDDEN', '无权代他人提交报销申请', 403);
   return withTransaction(async client => {
     const employee = await getEmployee(client, targetEmployeeId);
@@ -187,11 +217,10 @@ export async function createApplication(user, payload) {
   const rt = await getRateType(client, typeId);
   if (!rt) throw new AppError('REIMBURSEMENT_TYPE_INVALID', `报销类型不存在或已停用：${row.reimbursementTypeId}`, 422);
 
-  const beneficiary = await classify(client, employee, row.invoiceName, year);
+  assertInvoiceDate({ invoiceDate: row.invoiceDate, year, employee });
+  const beneficiary = await classify(client, employee, row.invoiceName, row.invoiceDate, year);
   const categoryExpected = beneficiary.beneficiaryType === 'EMPLOYEE' ? 'EMPLOYEE' : beneficiary.beneficiaryType === 'CHILD' ? 'CHILD' : 'RETIREE';
   if (rt.category_code !== categoryExpected) throw new AppError('REIMBURSEMENT_CATEGORY_MISMATCH', `发票姓名对应的报销分类为${categoryExpected}，但选择的报销类型属于${rt.category_code}`, 422);
-  
-  assertInvoiceDate({ invoiceDate: row.invoiceDate, year, employee });
 
   const selfPaidNum = Number(row.selfPaid);
   const totalAmountNum = Number(row.totalAmount);
@@ -250,10 +279,9 @@ export async function createApplication(user, payload) {
 }
 
 export async function getMyApplications(user, { yearId, status, page=1, pageSize=20 }) {
-  if (!user.employee_id) return { items: [], page, pageSize, total: 0, totalPages: 0, yearTotals: [] };
   return withTransaction(async client => {
     const conditions = ['ra.employee_id = $1'];
-    const params = [user.employee_id];
+    const params = [user.id];
     if (yearId !== undefined) { params.push(Number(yearId)); conditions.push(`ra.year_id = $${params.length}`); }
     if (status !== undefined) { params.push(Number(status)); conditions.push(`ra.status = $${params.length}`); }
     const where = conditions.join(' AND ');
@@ -270,7 +298,7 @@ export async function getMyApplications(user, { yearId, status, page=1, pageSize
     const totals = await client.query(`
       SELECT ry.year_no, COUNT(*)::int AS count, COALESCE(SUM(ra.total_reimburse_amount),0)::numeric(14,2) AS amount
       FROM reimbursement_applications ra JOIN reimbursement_years ry ON ry.id=ra.year_id
-      WHERE ra.employee_id = $1 GROUP BY ry.year_no ORDER BY ry.year_no`, [user.employee_id]);
+      WHERE ra.employee_id = $1 GROUP BY ry.year_no ORDER BY ry.year_no`, [user.id]);
     const items = rows.rows.map(r => ({
       id: r.id,
       applicationNo: r.application_no,
@@ -313,10 +341,10 @@ export async function getMyApplications(user, { yearId, status, page=1, pageSize
 
 export async function getApplication(user, applicationId) {
   return withTransaction(async client => {
-    const r = await client.query(`SELECT ra.*, ry.year_no, e.employee_no, e.name AS employee_name, e.department FROM reimbursement_applications ra JOIN reimbursement_years ry ON ry.id=ra.year_id JOIN employees e ON e.id=ra.employee_id WHERE ra.id=$1`, [applicationId]);
+    const r = await client.query(`SELECT ra.*, ry.year_no, e.employee_no, e.name AS employee_name, e.department FROM reimbursement_applications ra JOIN reimbursement_years ry ON ry.id=ra.year_id JOIN accounts e ON e.id=ra.employee_id WHERE ra.id=$1`, [applicationId]);
     const app = r.rows[0];
     if (!app) throw new AppError('NOT_FOUND', '申请单不存在', 404);
-    if (user.role_code === 'EMPLOYEE' && app.employee_id !== user.employee_id) throw new AppError('FORBIDDEN', '无权查看该申请单', 403);
+    if (user.role_code === 'EMPLOYEE' && Number(app.employee_id) !== Number(user.id)) throw new AppError('FORBIDDEN', '无权查看该申请单', 403);
     const d = await client.query(`SELECT rd.*, rc.code AS category_code, rc.name AS category_name, rt.code AS type_code, rt.name AS type_name FROM reimbursement_details rd JOIN reimbursement_types rt ON rt.id=rd.reimbursement_type_id JOIN reimbursement_categories rc ON rc.id=rt.category_id WHERE rd.application_id=$1 AND rd.status <> 2 ORDER BY rd.id`, [applicationId]);
     const rejected = await client.query(`SELECT rd.id, rd.invoice_name, rd.invoice_no, rd.invoice_date, rd.total_amount, rd.self_paid, rd.reimbursement_amount, rd.status FROM reimbursement_details rd WHERE rd.application_id=$1 AND rd.status=2 ORDER BY rd.id`, [applicationId]);
     return { application: app, details: d.rows, rejectedDetails: rejected.rows };
@@ -409,42 +437,143 @@ async function applyApproval(client, user, input, approved) {
 export async function approveDetail(user, input) { return withTransaction(client => applyApproval(client, user, input, true)); }
 export async function rejectDetail(user, input) { return withTransaction(client => applyApproval(client, user, input, false)); }
 
-export async function batchApprove(user, items) {
+const MAX_FILTER_BATCH = 1000;
+
+// 审批待办筛选条件统一构造（列表查询与“按筛选条件批量处理”共用同一口径）
+function buildPendingFilter(input = {}) {
+  const conditions = ['rd.status=0'];
+  const params = [];
+  let hasFilter = false;
+  const hasValue = (v) => v !== undefined && v !== null && String(v).trim() !== '';
+  const checkDate = (value, label) => {
+    const s = String(value).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new AppError('INVALID_FILTER', `${label}格式应为 YYYY-MM-DD`, 422);
+    return s;
+  };
+  if (hasValue(input.yearId)) {
+    const n = Number(input.yearId);
+    if (!Number.isInteger(n)) throw new AppError('INVALID_FILTER', 'yearId 必须为整数', 422);
+    params.push(n); conditions.push(`ra.year_id=$${params.length}`); hasFilter = true;
+  }
+  if (hasValue(input.applyDate)) {
+    params.push(checkDate(input.applyDate, '报销日期')); conditions.push(`ra.apply_date=$${params.length}`); hasFilter = true;
+  }
+  if (hasValue(input.applyDateStart)) {
+    params.push(checkDate(input.applyDateStart, '报销起始日期')); conditions.push(`ra.apply_date>=$${params.length}`); hasFilter = true;
+  }
+  if (hasValue(input.applyDateEnd)) {
+    params.push(checkDate(input.applyDateEnd, '报销结束日期')); conditions.push(`ra.apply_date<=$${params.length}`); hasFilter = true;
+  }
+  if (hasValue(input.employeeNo)) {
+    params.push(String(input.employeeNo).trim()); conditions.push(`e.employee_no=$${params.length}`); hasFilter = true;
+  }
+  if (hasValue(input.employeeKeyword)) {
+    const escaped = String(input.employeeKeyword).trim().replace(/[\\%_]/g, '\\$&');
+    params.push(`%${escaped}%`);
+    conditions.push(`(e.employee_no ILIKE $${params.length} OR e.name ILIKE $${params.length})`);
+    hasFilter = true;
+  }
+  if (hasValue(input.department)) {
+    params.push(String(input.department).trim()); conditions.push(`e.department=$${params.length}`); hasFilter = true;
+  }
+  if (hasValue(input.applicationNo)) {
+    params.push(String(input.applicationNo).trim()); conditions.push(`ra.application_no=$${params.length}`); hasFilter = true;
+  }
+  return { where: conditions.join(' AND '), params, hasFilter };
+}
+
+async function resolveBatchTargets(client, items, filter) {
+  if (Array.isArray(items) && items.length) {
+    return items.map(item => ({ ...item, detailId: Number(item?.detailId) }));
+  }
+  if (!filter || typeof filter !== 'object') {
+    throw new AppError('BATCH_ITEMS_REQUIRED', '请选择待处理明细，或设置筛选条件后批量处理', 422);
+  }
+  const { where, params, hasFilter } = buildPendingFilter(filter);
+  if (!hasFilter) throw new AppError('FILTER_REQUIRED', '按条件批量处理时至少需要设置一个筛选条件', 422);
+  const r = await client.query(
+    `SELECT rd.id FROM reimbursement_details rd JOIN reimbursement_applications ra ON ra.id=rd.application_id JOIN accounts e ON e.id=ra.employee_id WHERE ${where} ORDER BY rd.id LIMIT ${MAX_FILTER_BATCH + 1}`,
+    params
+  );
+  if (r.rows.length > MAX_FILTER_BATCH) {
+    throw new AppError('BATCH_TOO_LARGE', `当前筛选条件下待审批明细超过 ${MAX_FILTER_BATCH} 条，请缩小筛选范围后分批处理`, 422);
+  }
+  return r.rows.map(row => ({ detailId: Number(row.id) }));
+}
+
+async function runBatch(user, items, filter, approved) {
   return withTransaction(async client => {
+    const targets = await resolveBatchTargets(client, items, filter);
+    if (!targets.length) return [];
     const results = [];
-    for (const item of items) {
+    for (const item of targets) {
       await client.query('SAVEPOINT approval_item');
-      try { await applyApproval(client, user, { ...item, detailId: Number(item.detailId) }, true); await client.query('RELEASE SAVEPOINT approval_item'); results.push({ detailId: Number(item.detailId), success: true }); }
-      catch (e) { await client.query('ROLLBACK TO SAVEPOINT approval_item'); await client.query('RELEASE SAVEPOINT approval_item'); results.push({ detailId: Number(item.detailId), success: false, code: e.code ?? 'INTERNAL_ERROR', message: e.message }); }
+      try {
+        const detailId = Number(item.detailId);
+        if (!Number.isInteger(detailId)) throw new AppError('DETAIL_ID_INVALID', '明细ID无效', 422);
+        await applyApproval(client, user, { ...item, detailId }, approved);
+        await client.query('RELEASE SAVEPOINT approval_item');
+        results.push({ detailId, success: true });
+      } catch (e) {
+        await client.query('ROLLBACK TO SAVEPOINT approval_item');
+        await client.query('RELEASE SAVEPOINT approval_item');
+        results.push({ detailId: Number(item.detailId), success: false, code: e.code ?? 'INTERNAL_ERROR', message: e.message });
+      }
     }
     return results;
   });
 }
 
-export async function batchReject(user, items) {
+export async function batchApprove(user, items, filter) { return runBatch(user, items, filter, true); }
+export async function batchReject(user, items, filter) { return runBatch(user, items, filter, false); }
+
+export async function approvalOptions() {
   return withTransaction(async client => {
-    const results = [];
-    for (const item of items) {
-      await client.query('SAVEPOINT approval_item');
-      try { await applyApproval(client, user, { ...item, detailId: Number(item.detailId) }, false); await client.query('RELEASE SAVEPOINT approval_item'); results.push({ detailId: Number(item.detailId), success: true }); }
-      catch (e) { await client.query('ROLLBACK TO SAVEPOINT approval_item'); await client.query('RELEASE SAVEPOINT approval_item'); results.push({ detailId: Number(item.detailId), success: false, code: e.code ?? 'INTERNAL_ERROR', message: e.message }); }
-    }
-    return results;
+    const rows = await client.query(`SELECT id, year_no, status FROM reimbursement_years ORDER BY year_no DESC`);
+    return { years: rows.rows.map(r => ({ id: Number(r.id), yearNo: r.year_no, status: r.status })) };
   });
 }
 
-export async function pendingApprovals({ yearId, employeeNo, department, applicationNo, page=1, pageSize=20 }) {
+// 审批待办树状清单一次返回的明细上限（前端按 年度→报销日期→员工→申请单→明细 分组展示）
+const MAX_PENDING_DETAILS = 5000;
+
+export async function pendingApprovals(options = {}) {
   return withTransaction(async client => {
-    const conditions = ['rd.status=0']; const params=[];
-    if (yearId !== undefined) { params.push(Number(yearId)); conditions.push(`ra.year_id=$${params.length}`); }
-    if (employeeNo) { params.push(employeeNo.trim()); conditions.push(`e.employee_no=$${params.length}`); }
-    if (department) { params.push(department.trim()); conditions.push(`e.department=$${params.length}`); }
-    if (applicationNo) { params.push(applicationNo.trim()); conditions.push(`ra.application_no=$${params.length}`); }
-    const where = conditions.join(' AND ');
-    const count = await client.query(`SELECT COUNT(*)::int AS total FROM reimbursement_details rd JOIN reimbursement_applications ra ON ra.id=rd.application_id JOIN employees e ON e.id=ra.employee_id WHERE ${where}`, params);
-    const offset=(Number(page)-1)*Number(pageSize); params.push(Number(pageSize),offset);
-    const rows=await client.query(`SELECT rd.id AS detail_id, ra.id AS application_id, ra.application_no AS application_no, ry.year_no AS year_no, to_char(ra.apply_date,'YYYY-MM-DD') AS apply_date, e.employee_no AS employee_no, e.name AS employee_name, e.department AS department, rd.beneficiary_type AS beneficiary_type, rc.name AS category_name, rt.name AS type_name, rd.reimbursement_type_id AS reimbursement_type_id, rd.invoice_name AS invoice_name, rd.invoice_no AS invoice_no, rd.invoice_date AS invoice_date, rd.total_amount AS total_amount, rd.self_paid AS self_paid, rd.reimbursement_rate AS reimbursement_rate, rd.reimbursement_amount AS reimbursement_amount, rd.status AS status FROM reimbursement_details rd JOIN reimbursement_applications ra ON ra.id=rd.application_id JOIN reimbursement_years ry ON ry.id=ra.year_id JOIN employees e ON e.id=ra.employee_id JOIN reimbursement_types rt ON rt.id=rd.reimbursement_type_id JOIN reimbursement_categories rc ON rc.id=rt.category_id WHERE ${where} ORDER BY rd.id DESC LIMIT $${params.length-1} OFFSET $${params.length}`, params);
-    return { items: rows.rows.map(mapPendingDetail), page:Number(page), pageSize:Number(pageSize), total:count.rows[0].total, totalPages:Math.ceil(count.rows[0].total/Number(pageSize)) };
+    const { where, params } = buildPendingFilter(options);
+    const baseFrom = `FROM reimbursement_details rd JOIN reimbursement_applications ra ON ra.id=rd.application_id JOIN accounts e ON e.id=ra.employee_id`;
+    const summaryRow = (await client.query(
+      `SELECT COUNT(*)::int AS total,
+              COALESCE(SUM(rd.total_amount),0)::numeric(14,2) AS total_invoice_amount,
+              COALESCE(SUM(rd.self_paid),0)::numeric(14,2) AS total_self_paid,
+              COALESCE(SUM(rd.reimbursement_amount),0)::numeric(14,2) AS total_reimbursement_amount
+       ${baseFrom} WHERE ${where}`, params
+    )).rows[0];
+    const rows = await client.query(
+      `SELECT rd.id AS detail_id, ra.id AS application_id, ra.application_no AS application_no, ry.year_no AS year_no, to_char(ra.apply_date,'YYYY-MM-DD') AS apply_date, e.employee_no AS employee_no, e.name AS employee_name, e.department AS department, rd.beneficiary_type AS beneficiary_type, rc.name AS category_name, rt.name AS type_name, rd.reimbursement_type_id AS reimbursement_type_id, rd.invoice_name AS invoice_name, rd.invoice_no AS invoice_no, rd.invoice_date AS invoice_date, rd.total_amount AS total_amount, rd.self_paid AS self_paid, rd.reimbursement_rate AS reimbursement_rate, rd.reimbursement_amount AS reimbursement_amount, rd.status AS status
+       ${baseFrom}
+       JOIN reimbursement_years ry ON ry.id=ra.year_id
+       JOIN reimbursement_types rt ON rt.id=rd.reimbursement_type_id
+       JOIN reimbursement_categories rc ON rc.id=rt.category_id
+       WHERE ${where}
+       ORDER BY ry.year_no DESC, ra.apply_date DESC, e.employee_no ASC, ra.id DESC, rd.id DESC
+       LIMIT ${MAX_PENDING_DETAILS + 1}`, params
+    );
+    const truncated = rows.rows.length > MAX_PENDING_DETAILS;
+    const items = rows.rows.slice(0, MAX_PENDING_DETAILS).map(mapPendingDetail);
+    // total 为筛选条件下全部待审批明细数；tree 由前端按层次分组，各层汇总基于 items
+    const total = summaryRow.total;
+    return {
+      items,
+      total,
+      truncated,
+      maxDetails: MAX_PENDING_DETAILS,
+      summary: {
+        total,
+        invoiceAmount: Number(summaryRow.total_invoice_amount),
+        selfPaid: Number(summaryRow.total_self_paid),
+        reimbursementAmount: Number(summaryRow.total_reimbursement_amount)
+      }
+    };
   });
 }
 
@@ -473,9 +602,9 @@ export async function approvalHistory({ yearId, importBatchNo, operatorUserId, o
   const from = `FROM approval_records a
     JOIN reimbursement_details d ON d.id = a.detail_id
     JOIN reimbursement_applications ra ON ra.id = a.application_id
-    JOIN employees e ON e.id = ra.employee_id
+    JOIN accounts e ON e.id = ra.employee_id
     JOIN reimbursement_years y ON y.id = ra.year_id
-    JOIN users u ON u.id = a.operator_user_id`;
+    JOIN accounts u ON u.id = a.operator_user_id`;
   return withTransaction(async client => {
     const count = await client.query(`SELECT COUNT(*)::int AS total, COUNT(DISTINCT a.application_id)::int AS applications ${from} ${where}`, params);
     // 汇总金额按“去重后的明细”求和，避免同一明细多次审批动作时重复累计

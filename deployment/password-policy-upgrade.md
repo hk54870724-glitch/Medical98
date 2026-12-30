@@ -52,5 +52,5 @@ node --check src/services/master-data-import.service.js
    - 或直接使用更新包 `Medical98_方案1_审批记录_更新包_v3.zip` 内已构建好的 `frontend/dist/` 替换静态站点目录。
 5. 验证：
    - `GET http://127.0.0.1:3000/api/v1/auth/password-policy` 返回 `{"minLength":8,"requireComplexity":false}`；
-   - 管理端新建账号/重置密码输入 8 位非强密（如 `psns2027`）可成功；
+   - 管理端新建账号/重置密码输入 8 位非强密（如 `12345678`）可成功；
    - 如需开启强密：`.env` 增加 `PASSWORD_REQUIRE_COMPLEXITY=true` 并重启后端，页面提示自动变为“至少 8 位且包含大写、小写、数字”。

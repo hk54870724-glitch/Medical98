@@ -9,11 +9,10 @@
         <a-menu-item v-if="isAdmin" key="/admin/years">年度账套</a-menu-item>
         <a-menu-item v-if="isAdmin" key="/admin/approval-history">审批记录</a-menu-item>
         <a-menu-item v-if="isAdmin" key="/admin/rules">报销规则</a-menu-item>
-        <a-menu-item v-if="isAdmin" key="/admin/employees">员工主数据</a-menu-item>
-        <a-menu-item v-if="isAdmin" key="/admin/users">账号</a-menu-item>
+        <a-menu-item v-if="isAdmin" key="/admin/accounts">员工账号</a-menu-item>
       </a-menu>
       <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
-        <span style="font-size:13px;color:#4e5969">{{ user?.username }}</span>
+        <span style="font-size:13px;color:#4e5969">{{ user?.name || user?.employeeName || user?.username }}<template v-if="user?.username && (user?.name || user?.employeeName)">（{{ user.username }}）</template></span>
         <a-button type="text" @click="doLogout">退出</a-button>
       </div>
     </a-layout-header>
